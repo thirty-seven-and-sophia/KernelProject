@@ -1,9 +1,21 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+macro_rules! linker_symbol_addr {
+    ($symbol:path) => {
+        ($symbol as *const ()).addr()
+    };
+}
+
+#[macro_use]
 mod console;
+
 mod sbi;
 mod lang_items;
+mod config;
+mod mm;
 
 use core::arch::global_asm;
 
@@ -16,13 +28,14 @@ fn clear_bss() {
     }
 
     unsafe {
-        let start = sbss as *const () as usize;
-        let end = ebss as *const () as usize;
+        let start = linker_symbol_addr!(sbss);
+        let end = linker_symbol_addr!(ebss);
 
-        core::slice::from_raw_parts_mut(
+        core::ptr::write_bytes(
             start as *mut u8,
+            0,
             end - start,
-        ).fill(0);
+        );
     }
 }
 
@@ -34,8 +47,16 @@ pub extern "C" fn rust_main(
     clear_bss();
 
     println!("[kernel] Boot successful!");
-    println!("[kernel] Hello, world!");
     println!("[kernel] Hart ID: {}", hart_id);
+
+    // 初始化内核堆
+    mm::init();
+
+    println!("[kernel] Heap initialized!");
+
+    // 测试动态内存分配
+    mm::test();
+
     println!("[kernel] Shutting down...");
 
     sbi::shutdown(false);
