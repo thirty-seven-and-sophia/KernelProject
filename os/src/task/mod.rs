@@ -1,10 +1,10 @@
+// Process lifecycle adapted from rCore-Tutorial-v3 ch6, os/src/task/mod.rs (GPL-3.0).
 //! Task management implementation
 //!
 //! Everything about task management, like starting and switching tasks is
 //! implemented here.
 //!
-//! A single global instance of [`TaskManager`] called `TASK_MANAGER` controls
-//! all the tasks in the whole operating system.
+//! The ready queue delegates task selection to the configured scheduling policy.
 //!
 //! A single global instance of [`Processor`] called `PROCESSOR` monitors running
 //! task(s) for each core.
@@ -25,21 +25,31 @@ mod task;
 
 use crate::fs::{OpenFlags, open_file};
 use crate::sbi::shutdown;
+use crate::scheduler::ReadyReason;
 use alloc::sync::Arc;
 pub use context::TaskContext;
 use lazy_static::*;
-pub use manager::{TaskManager, fetch_task};
+use manager::enqueue_task;
+pub use manager::{add_task, fetch_task};
 use switch::__switch;
 use task::{TaskControlBlock, TaskStatus};
 
-pub use manager::add_task;
 pub use pid::{KernelStack, PidAllocator, PidHandle, pid_alloc};
 pub use processor::{
     Processor, current_task, current_trap_cx, current_user_token, run_tasks, schedule,
     take_current_task,
 };
-/// Suspend the current 'Running' task and run the next task in task list.
+/// Yield the running task and let the scheduler select the next ready task.
 pub fn suspend_current_and_run_next() {
+    return_current_to_ready_queue(ReadyReason::Yielded);
+}
+
+/// Requeue the running task after a timer interrupt and select the next task.
+pub(crate) fn preempt_current_and_run_next() {
+    return_current_to_ready_queue(ReadyReason::Preempted);
+}
+
+fn return_current_to_ready_queue(reason: ReadyReason) {
     // There must be an application running.
     let task = take_current_task().unwrap();
 
@@ -52,7 +62,7 @@ pub fn suspend_current_and_run_next() {
     // ---- release current PCB
 
     // push back to ready queue.
-    add_task(task);
+    enqueue_task(task, reason);
     // jump to scheduling cycle
     schedule(task_cx_ptr);
 }

@@ -1,41 +1,27 @@
-//!Implementation of [`TaskManager`]
-use super::TaskControlBlock;
-use crate::sync::UPSafeCell;
-use alloc::collections::VecDeque;
-use alloc::sync::Arc;
-use lazy_static::*;
-///A array of `TaskControlBlock` that is thread-safe
-pub struct TaskManager {
-    ready_queue: VecDeque<Arc<TaskControlBlock>>,
-}
+// Adapted from rCore-Tutorial-v3 ch6, os/src/task/manager.rs (GPL-3.0).
+//! Connects the task layer to the single-core ready-queue policy.
 
-/// A simple FIFO scheduler.
-impl TaskManager {
-    ///Creat an empty TaskManager
-    pub fn new() -> Self {
-        Self {
-            ready_queue: VecDeque::new(),
-        }
-    }
-    ///Add a task to `TaskManager`
-    pub fn add(&mut self, task: Arc<TaskControlBlock>) {
-        self.ready_queue.push_back(task);
-    }
-    ///Remove the first task and return it,or `None` if `TaskManager` is empty
-    pub fn fetch(&mut self) -> Option<Arc<TaskControlBlock>> {
-        self.ready_queue.pop_front()
-    }
-}
+use super::TaskControlBlock;
+use crate::scheduler::{ReadyReason, RoundRobin, SchedulingPolicy};
+use crate::sync::UPSafeCell;
+use alloc::sync::Arc;
+use lazy_static::lazy_static;
 
 lazy_static! {
-    pub static ref TASK_MANAGER: UPSafeCell<TaskManager> =
-        unsafe { UPSafeCell::new(TaskManager::new()) };
+    static ref READY_QUEUE: UPSafeCell<RoundRobin<Arc<TaskControlBlock>>> =
+        unsafe { UPSafeCell::new(RoundRobin::new()) };
 }
-///Interface offered to add task
+
+/// Enqueue a newly created task in the ready queue.
 pub fn add_task(task: Arc<TaskControlBlock>) {
-    TASK_MANAGER.exclusive_access().add(task);
+    enqueue_task(task, ReadyReason::New);
 }
-///Interface offered to pop the first task
+
+pub(super) fn enqueue_task(task: Arc<TaskControlBlock>, reason: ReadyReason) {
+    READY_QUEUE.exclusive_access().enqueue(task, reason);
+}
+
+/// Remove the next ready task for dispatch.
 pub fn fetch_task() -> Option<Arc<TaskControlBlock>> {
-    TASK_MANAGER.exclusive_access().fetch()
+    READY_QUEUE.exclusive_access().dequeue()
 }

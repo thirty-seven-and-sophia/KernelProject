@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Boot the built image, run baseline_tests from the shell, and check its result."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import subprocess
+import time
+
+
+def run(os_dir, log_path):
+    result = re.compile(rb"Shell: Process \d+ exited with code (-?\d+)\r?\n")
+    with log_path.open("wb") as log, subprocess.Popen(
+        ["make", "--no-print-directory", "boot"],
+        cwd=os_dir,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    ) as guest, selectors.DefaultSelector() as events:
+        events.register(guest.stdout, selectors.EVENT_READ)
+        deadline = time.monotonic() + 60
+        output = bytearray()
+        started = False
+        try:
+            while events.select(max(0, deadline - time.monotonic())):
+                chunk = os.read(guest.stdout.fileno(), 4096)
+                if not chunk:
+                    raise RuntimeError("QEMU exited before the test completed")
+                log.write(chunk)
+                log.flush()
+                output.extend(chunk)
+                if not started and b"Rust user shell" in output and b">> " in output:
+                    guest.stdin.write(b"baseline_tests\n")
+                    guest.stdin.flush()
+                    started = True
+                if started and (exit_status := result.search(output)):
+                    if exit_status[1] != b"0" or b"[baseline] ALL PASSED" not in output:
+                        raise RuntimeError("baseline_tests failed")
+                    if b">> " in output[exit_status.end():]:
+                        print(f"Shell and baseline_tests passed. Serial log: {log_path}")
+                        return
+                if time.monotonic() >= deadline:
+                    break
+            raise RuntimeError("Timed out waiting for the shell or baseline_tests")
+        finally:
+            if guest.poll() is None:
+                try:
+                    # QEMU's nographic console escape terminates the emulator.
+                    guest.stdin.write(b"\x01x")
+                    guest.stdin.flush()
+                    guest.wait(timeout=3)
+                except (BrokenPipeError, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(guest.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    guest.wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--log", required=True, type=Path)
+    parser.add_argument("--os-dir", type=Path, default=Path(__file__).resolve().parents[1])
+    args = parser.parse_args()
+    try:
+        run(args.os_dir, args.log)
+    except (OSError, RuntimeError) as error:
+        parser.exit(1, f"{error}. See {args.log}\n")

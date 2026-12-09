@@ -1,19 +1,24 @@
-# 代码来源
+# 代码来源及许可
 
-本项目基于原有 rCore 第六章参考工程逐步重建。
+## 基础版本和授权
 
-上游项目：rCore-Tutorial-v3
-上游版本：47bbec297476f0009b8b3ac99fc9fb11743bd837
+KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/rCore-Tutorial-v3/tree/ch6)。现有来源记录及源码头标注的上游提交为 `47bbec297476f0009b8b3ac99fc9fb11743bd837`。本阶段核对了公开的 ch6 分支标注和上游许可证文本，固定提交的内容未能通过远程访问复核。仓库保留完整 [GPL-3.0](../LICENSE) 文本、原作者字段和文件内的来源声明。[上游 LICENSE](https://github.com/rcore-os/rCore-Tutorial-v3/blob/main/LICENSE)
 
-复用文件：
-- entry.asm
-- linker-qemu.ld
-- console.rs
-- sbi.rs
-- .cargo/config.toml
+本阶段直接比较的基础版本是 KernelProject `v0.1.0`（`1d7cc05`）。该版本的注释和原来源记录标明的复用或适配范围包括启动汇编、链接脚本、控制台、SBI、构建配置、块设备、文件系统和宿主机镜像工具。进程、陷入、切换及内存管理也沿用 rCore 第六章基础实现。其使用目的为启动 RISC-V 内核、运行与隔离用户进程、访问文件与块设备。原来源记录将 `main.rs`、`lang_items.rs`、`Cargo.toml` 和 `Makefile` 列为新增或适配文件。
 
-新增或适配：
-- main.rs
-- lang_items.rs
-- Cargo.toml
-- Makefile
+## v0.2.0 复用与增量
+
+| 内容 | 来源及用途 |
+| --- | --- |
+| `os/src/scheduler/round_robin.rs` 的 FIFO 操作 | 从 v0.1.0 的 `os/src/task/manager.rs` 迁出并泛型化，保留 rCore 就绪队列的队尾插入和队头移除行为。[rCore 队列实现说明](https://rcore-os.cn/rCore-Tutorial-Book-v3/chapter5/2core-data-structures.html) |
+| `os/src/task/manager.rs`、`os/src/task/mod.rs`、`os/src/trap/mod.rs`、`os/src/main.rs` | 在现有 rCore 派生实现上接入策略和入队原因。进程状态、切换方式和时钟触发设置沿用基线 |
+| `os/src/scheduler/mod.rs`、`os/tests/rr_policy.rs`、`os/scripts/run-baseline.py` | 本阶段新增策略接口、RR 单元回归和 Shell 自动化验证，源码遵循项目 GPL-3.0 |
+| `README.md`、`docs/scheduler.md` 和本文新增文字 | 本队项目结构、设计、验证与来源记录，按 CC BY-SA 4.0 发布 |
+
+## 外部依赖
+
+`virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)
+
+其他 Rust 依赖的解析版本和取包来源见各子工程的 `Cargo.toml` 与 `Cargo.lock`，许可声明随各自上游包发布。QEMU 用于宿主机启动验证。
+
+本文新增和改写的说明采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。

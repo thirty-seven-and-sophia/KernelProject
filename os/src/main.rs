@@ -5,6 +5,7 @@
 //!
 //! - [`trap`]: Handles all cases of switching from userspace to the kernel
 //! - [`task`]: Task management
+//! - [`scheduler`]: Ready-queue policy
 //! - [`syscall`]: System call handling and implementation
 //! - [`mm`]: Address map using SV39
 //! - [`sync`]: Wrap a static data structure inside it so that we are able to access it without any `unsafe`.
@@ -50,6 +51,7 @@ pub mod lang_items;
 mod logging;
 pub mod mm;
 pub mod sbi;
+mod scheduler;
 pub mod sync;
 pub mod syscall;
 pub mod task;
