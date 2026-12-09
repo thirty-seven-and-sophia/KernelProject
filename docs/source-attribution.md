@@ -15,6 +15,14 @@ KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/r
 | `os/src/scheduler/mod.rs`、`os/tests/rr_policy.rs`、`os/scripts/run-baseline.py` | 本阶段新增策略接口、RR 单元回归和 Shell 自动化验证，源码遵循项目 GPL-3.0 |
 | `README.md`、`docs/scheduler.md` 和本文新增文字 | 本队项目结构、设计、验证与来源记录，按 CC BY-SA 4.0 发布 |
 
+## v0.3.0 复用与增量
+
+本次直接基于团队提交 `61a9c7d`（v0.2.0）的源码快照。保留上述 rCore 派生代码和声明。进程生命周期与上下文切换沿用现有实现，本阶段增加调度接口的时钟、退出挂接以及编译期策略选择。
+
+三级就绪队列、优先级与用尽配额后的降级属于经典 MLFQ。团队增量是 `os/src/scheduler/mlfq.rs` 中面向本内核的实现、主机测试、QEMU 验证程序与工程集成，采用项目 GPL-3.0。原理参考教材，策略代码使用本工程原有的 Rust 数据结构与接口编写。[OSTEP《Scheduling: The Multi-Level Feedback Queue》](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf)
+
+本阶段新增的 README 与调度设计文字采用 CC BY-SA 4.0。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

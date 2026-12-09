@@ -50,3 +50,17 @@ fn an_empty_queue_can_dispatch_a_single_task_again_after_yield() {
     assert_eq!(queue.dequeue(), Some(1));
     assert_eq!(queue.dequeue(), None);
 }
+
+#[test]
+fn each_timer_tick_preempts_and_exit_preserves_ready_tasks() {
+    let mut queue = RoundRobin::new();
+    assert_eq!(RoundRobin::<i32>::NAME, "rr");
+    queue.enqueue(1, ReadyReason::New);
+    queue.enqueue(2, ReadyReason::New);
+    assert_eq!(queue.dequeue(), Some(1));
+    assert!(queue.on_timer_tick());
+    queue.on_exit();
+    assert_eq!(queue.dequeue(), Some(2));
+    queue.on_exit();
+    assert_eq!(queue.dequeue(), None);
+}

@@ -29,7 +29,10 @@ use crate::scheduler::ReadyReason;
 use alloc::sync::Arc;
 pub use context::TaskContext;
 use lazy_static::*;
+pub(crate) use manager::SCHEDULER_NAME;
 use manager::enqueue_task;
+#[cfg(feature = "mlfq-test")]
+pub(crate) use manager::scheduler_test_snapshot;
 pub use manager::{add_task, fetch_task};
 use switch::__switch;
 use task::{TaskControlBlock, TaskStatus};
@@ -44,9 +47,11 @@ pub fn suspend_current_and_run_next() {
     return_current_to_ready_queue(ReadyReason::Yielded);
 }
 
-/// Requeue the running task after a timer interrupt and select the next task.
-pub(crate) fn preempt_current_and_run_next() {
-    return_current_to_ready_queue(ReadyReason::Preempted);
+/// Charge a tick and requeue the current task if the policy requests it.
+pub(crate) fn on_timer_tick() {
+    if manager::on_timer_tick() {
+        return_current_to_ready_queue(ReadyReason::Preempted);
+    }
 }
 
 fn return_current_to_ready_queue(reason: ReadyReason) {
@@ -90,6 +95,8 @@ pub fn exit_current_and_run_next(exit_code: i32) {
             shutdown(false)
         }
     }
+
+    manager::on_exit();
 
     // **** access current TCB exclusively
     let mut inner = task.inner_exclusive_access();

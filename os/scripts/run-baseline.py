@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot the built image, run baseline_tests from the shell, and check its result."""
+"""Boot the selected kernel, run a shell test, and verify its result."""
 
 import argparse
 import os
@@ -11,10 +11,17 @@ import subprocess
 import time
 
 
-def run(os_dir, log_path):
+PROGRAMS = {
+    "baseline_tests": b"[baseline] ALL PASSED",
+    "mlfq_tests": b"[mlfq] ALL PASSED",
+}
+
+
+def run(os_dir, log_path, scheduler, program):
     result = re.compile(rb"Shell: Process \d+ exited with code (-?\d+)\r?\n")
+    scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     with log_path.open("wb") as log, subprocess.Popen(
-        ["make", "--no-print-directory", "boot"],
+        ["make", "--no-print-directory", "boot", f"SCHED={scheduler}"],
         cwd=os_dir,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -34,18 +41,20 @@ def run(os_dir, log_path):
                 log.flush()
                 output.extend(chunk)
                 if not started and b"Rust user shell" in output and b">> " in output:
-                    guest.stdin.write(b"baseline_tests\n")
+                    if scheduler_banner not in output.splitlines():
+                        raise RuntimeError(f"Expected the {scheduler} scheduler banner")
+                    guest.stdin.write(f"{program}\n".encode())
                     guest.stdin.flush()
                     started = True
                 if started and (exit_status := result.search(output)):
-                    if exit_status[1] != b"0" or b"[baseline] ALL PASSED" not in output:
-                        raise RuntimeError("baseline_tests failed")
+                    if exit_status[1] != b"0" or PROGRAMS[program] not in output:
+                        raise RuntimeError(f"{program} failed")
                     if b">> " in output[exit_status.end():]:
-                        print(f"Shell and baseline_tests passed. Serial log: {log_path}")
+                        print(f"{scheduler}: Shell and {program} passed. Serial log: {log_path}")
                         return
                 if time.monotonic() >= deadline:
                     break
-            raise RuntimeError("Timed out waiting for the shell or baseline_tests")
+            raise RuntimeError(f"Timed out waiting for the shell or {program}")
         finally:
             if guest.poll() is None:
                 try:
@@ -65,8 +74,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", required=True, type=Path)
     parser.add_argument("--os-dir", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--sched", choices=("rr", "mlfq", "mlfq-test"), default="rr")
+    parser.add_argument("--program", choices=PROGRAMS, default="baseline_tests")
     args = parser.parse_args()
     try:
-        run(args.os_dir, args.log)
+        run(args.os_dir, args.log, args.sched, args.program)
     except (OSError, RuntimeError) as error:
         parser.exit(1, f"{error}. See {args.log}\n")

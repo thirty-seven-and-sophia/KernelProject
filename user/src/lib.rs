@@ -12,6 +12,9 @@ use buddy_system_allocator::LockedHeap;
 use core::ptr::addr_of_mut;
 use syscall::*;
 
+#[doc(hidden)]
+pub use syscall::scheduler_test_snapshot;
+
 unsafe extern "Rust" {
     fn main() -> i32;
 }

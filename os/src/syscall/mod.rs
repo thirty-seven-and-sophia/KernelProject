@@ -20,6 +20,8 @@ const SYSCALL_GETPID: usize = 172;
 const SYSCALL_FORK: usize = 220;
 const SYSCALL_EXEC: usize = 221;
 const SYSCALL_WAITPID: usize = 260;
+#[cfg(feature = "mlfq-test")]
+const SYSCALL_SCHEDULER_TEST_SNAPSHOT: usize = 1000;
 
 mod fs;
 mod process;
@@ -40,6 +42,8 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
         SYSCALL_FORK => sys_fork(),
         SYSCALL_EXEC => sys_exec(args[0] as *const u8),
         SYSCALL_WAITPID => sys_waitpid(args[0] as isize, args[1] as *mut i32),
+        #[cfg(feature = "mlfq-test")]
+        SYSCALL_SCHEDULER_TEST_SNAPSHOT => crate::task::scheduler_test_snapshot(),
         _ => -1,
     }
 }

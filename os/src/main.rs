@@ -88,6 +88,7 @@ pub fn rust_main(_hart_id: usize, dtb_pa: usize) -> ! {
     trap::init();
     trap::enable_timer_interrupt();
     timer::set_next_trigger();
+    println!("[kernel] scheduler: {}", task::SCHEDULER_NAME);
     fs::list_apps();
     task::add_initproc();
     task::run_tasks();

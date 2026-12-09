@@ -1,5 +1,16 @@
 TARGET := riscv64gc-unknown-none-elf
-KERNEL_ELF := target/$(TARGET)/release/os
+SCHED ?= rr
+ifeq ($(SCHED),rr)
+SCHED_FLAGS := --no-default-features
+else ifeq ($(SCHED),mlfq)
+SCHED_FLAGS := --no-default-features --features mlfq
+else ifeq ($(SCHED),mlfq-test)
+SCHED_FLAGS := --no-default-features --features mlfq-test
+else
+$(error Invalid SCHED "$(SCHED)". Choose rr, mlfq, or mlfq-test)
+endif
+KERNEL_TARGET_DIR := target/$(SCHED)
+KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img
 QEMU := qemu-system-riscv64
@@ -13,7 +24,7 @@ QEMU_ARGS := -machine virt -m 128M -smp 1 -nographic -bios default \
 build: kernel fs-img
 
 kernel:
-	cargo build --release --locked
+	cargo build --release --locked --target-dir $(KERNEL_TARGET_DIR) $(SCHED_FLAGS)
 
 fs-img:
 	$(MAKE) -C ../user build
@@ -21,7 +32,8 @@ fs-img:
 		-s ../user/src/bin/ -t ../user/target/$(TARGET)/release/ \
 		--init $(INIT) --output $(abspath $(FS_IMG))
 
-run: build boot
+run: build
+	$(MAKE) boot SCHED=$(SCHED)
 
 boot:
 	$(QEMU) $(QEMU_ARGS)
@@ -33,4 +45,4 @@ gdbclient:
 	gdb-multiarch -ex 'file $(KERNEL_ELF)' -ex 'target remote localhost:1234'
 
 clean:
-	cargo clean
+	cargo clean --target-dir target
