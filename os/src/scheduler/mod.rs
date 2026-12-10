@@ -1,5 +1,12 @@
 //! Policy for choosing among runnable tasks.
 
+#[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+mod aging;
+#[cfg(feature = "mlfq-aging")]
+pub(crate) use aging::milliseconds_to_units;
+#[cfg(feature = "mlfq-starvation-test")]
+pub(crate) mod starvation;
+
 #[cfg(feature = "mlfq-accounting-test")]
 mod experiment;
 #[cfg(feature = "mlfq")]
@@ -29,11 +36,11 @@ pub(crate) enum ReadyReason {
 pub(crate) trait SchedulingPolicy<T> {
     const NAME: &'static str;
 
-    fn enqueue(&mut self, task: T, reason: ReadyReason);
-    fn dequeue(&mut self) -> Option<T>;
+    fn enqueue(&mut self, task: T, reason: ReadyReason, now: usize);
+    fn dequeue(&mut self, now: usize) -> Option<T>;
 
     /// Charge a timer tick to the running task and report whether to preempt.
-    fn on_timer_tick(&mut self) -> bool;
+    fn on_timer_tick(&mut self, now: usize) -> bool;
 
     /// End the current dispatch for an exiting task.
     fn on_exit(&mut self);

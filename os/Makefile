@@ -1,5 +1,6 @@
 TARGET := riscv64gc-unknown-none-elf
 SCHED ?= rr
+AGING_MS ?= 200
 ifeq ($(SCHED),rr)
 SCHED_FLAGS := --no-default-features
 else ifeq ($(SCHED),mlfq)
@@ -12,6 +13,12 @@ else ifeq ($(SCHED),mlfq-runtime)
 SCHED_FLAGS := --no-default-features --features mlfq-runtime
 else ifeq ($(SCHED),mlfq-runtime-test)
 SCHED_FLAGS := --no-default-features --features mlfq-runtime,mlfq-accounting-test
+else ifeq ($(SCHED),mlfq-aging)
+SCHED_FLAGS := --no-default-features --features mlfq-aging
+else ifeq ($(SCHED),mlfq-runtime-starvation)
+SCHED_FLAGS := --no-default-features --features mlfq-starvation-test
+else ifeq ($(SCHED),mlfq-aging-test)
+SCHED_FLAGS := --no-default-features --features mlfq-aging,mlfq-starvation-test
 else
 $(error Invalid SCHED "$(SCHED)")
 endif
@@ -33,7 +40,7 @@ endif
 build: kernel fs-img
 
 kernel:
-	cargo build --release --locked --target-dir $(KERNEL_TARGET_DIR) $(SCHED_FLAGS)
+	KERNEL_AGING_MS="$(AGING_MS)" cargo build --release --locked --target-dir $(KERNEL_TARGET_DIR) $(SCHED_FLAGS)
 
 fs-img:
 	$(MAKE) -C ../user build

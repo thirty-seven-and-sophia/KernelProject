@@ -26,6 +26,8 @@ const SYSCALL_SCHEDULER_TEST_SNAPSHOT: usize = 1000;
 const SYSCALL_ACCOUNTING_START: usize = 1001;
 #[cfg(feature = "mlfq-accounting-test")]
 const SYSCALL_ACCOUNTING_FINISH: usize = 1002;
+#[cfg(feature = "mlfq-starvation-test")]
+const SYSCALL_STARVATION: usize = 1003;
 
 mod fs;
 mod process;
@@ -52,6 +54,8 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
         SYSCALL_ACCOUNTING_START => sys_start_accounting_experiment(args[0]),
         #[cfg(feature = "mlfq-accounting-test")]
         SYSCALL_ACCOUNTING_FINISH => sys_finish_accounting_experiment(),
+        #[cfg(feature = "mlfq-starvation-test")]
+        SYSCALL_STARVATION => sys_starvation(args[0], args[1]),
         _ => -1,
     }
 }

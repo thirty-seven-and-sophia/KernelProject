@@ -20,15 +20,15 @@ impl<T> RoundRobin<T> {
 impl<T> SchedulingPolicy<T> for RoundRobin<T> {
     const NAME: &'static str = "rr";
 
-    fn enqueue(&mut self, task: T, _reason: ReadyReason) {
+    fn enqueue(&mut self, task: T, _reason: ReadyReason, _now: usize) {
         self.ready.push_back(task);
     }
 
-    fn dequeue(&mut self) -> Option<T> {
+    fn dequeue(&mut self, _now: usize) -> Option<T> {
         self.ready.pop_front()
     }
 
-    fn on_timer_tick(&mut self) -> bool {
+    fn on_timer_tick(&mut self, _now: usize) -> bool {
         true
     }
 

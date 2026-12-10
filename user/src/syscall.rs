@@ -88,3 +88,7 @@ pub fn start_accounting_experiment(reverse: bool) -> isize {
 pub fn finish_accounting_experiment() -> isize {
     syscall(SYSCALL_ACCOUNTING_FINISH, [0; 3])
 }
+
+pub fn starvation_probe(operation: usize, value: usize) -> isize {
+    syscall(1003, [operation, value, 0])
+}

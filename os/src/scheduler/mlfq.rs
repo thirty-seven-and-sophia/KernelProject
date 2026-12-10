@@ -1,7 +1,15 @@
 //! Single-core multi-level feedback queues with selectable CPU accounting.
 
+#[cfg(all(test, feature = "mlfq-aging"))]
+#[path = "aging_tests.rs"]
+mod aging_tests;
+
+#[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+use super::aging::ReadyTime;
 #[cfg(feature = "mlfq-accounting-test")]
 use super::experiment::{AccountingExperiment, AccountingRun};
+#[cfg(feature = "mlfq-starvation-test")]
+use super::starvation::{Background, Foreground, Probe, Report, Role};
 use super::{ReadyReason, SchedulingPolicy};
 use alloc::collections::VecDeque;
 
@@ -11,6 +19,12 @@ const LOWEST_LEVEL: usize = QUANTA.len() - 1;
 struct TimeSlice {
     level: usize,
     remaining: usize,
+    #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+    wait: ReadyTime,
+    #[cfg(feature = "mlfq-starvation-test")]
+    role: Option<Role>,
+    #[cfg(feature = "mlfq-starvation-test")]
+    dispatched: bool,
     #[cfg(feature = "mlfq-accounting-test")]
     experiment_slot: Option<usize>,
     #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
@@ -26,6 +40,12 @@ impl TimeSlice {
         Self {
             level: 0,
             remaining: initial_budget,
+            #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+            wait: ReadyTime::default(),
+            #[cfg(feature = "mlfq-starvation-test")]
+            role: None,
+            #[cfg(feature = "mlfq-starvation-test")]
+            dispatched: false,
             #[cfg(feature = "mlfq-accounting-test")]
             experiment_slot: None,
             #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
@@ -48,6 +68,12 @@ pub(crate) struct Mlfq<T> {
     // Metadata follows the task. The processor owns the running task itself.
     running: Option<TimeSlice>,
     units_per_tick: usize,
+    #[cfg(feature = "mlfq-aging")]
+    aging_threshold: usize,
+    #[cfg(feature = "mlfq-aging")]
+    last_aging_check: Option<usize>,
+    #[cfg(feature = "mlfq-starvation-test")]
+    probe: Option<Probe>,
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
     sampled_at: Option<usize>,
     #[cfg(feature = "mlfq-accounting-test")]
@@ -55,18 +81,157 @@ pub(crate) struct Mlfq<T> {
 }
 
 impl<T> Mlfq<T> {
-    pub(crate) fn new(#[cfg(feature = "mlfq-runtime")] units_per_tick: usize) -> Self {
+    pub(crate) fn new(
+        #[cfg(feature = "mlfq-runtime")] units_per_tick: usize,
+        #[cfg(feature = "mlfq-aging")] aging_threshold: usize,
+    ) -> Self {
         #[cfg(not(feature = "mlfq-runtime"))]
         let units_per_tick = 1;
         assert!(units_per_tick > 0 && units_per_tick <= usize::MAX / QUANTA[LOWEST_LEVEL]);
+        #[cfg(feature = "mlfq-aging")]
+        assert!(aging_threshold > 0 && aging_threshold <= usize::MAX / 2);
         Self {
             ready: core::array::from_fn(|_| VecDeque::new()),
             running: None,
             units_per_tick,
+            #[cfg(feature = "mlfq-aging")]
+            aging_threshold,
+            #[cfg(feature = "mlfq-aging")]
+            last_aging_check: None,
+            #[cfg(feature = "mlfq-starvation-test")]
+            probe: None,
             #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
             sampled_at: None,
             #[cfg(feature = "mlfq-accounting-test")]
             experiment: None,
+        }
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn begin_starvation(&mut self, owner: usize) -> bool {
+        if self.probe.is_some() {
+            return false;
+        }
+        self.probe = Some(Probe::new(owner));
+        true
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn enqueue_starvation(&mut self, task: T, role: Role, pid: usize, now: usize) {
+        self.probe.as_mut().unwrap().register(role, pid);
+        let mut slice = TimeSlice::new(QUANTA[0] * self.units_per_tick);
+        slice.role = Some(role);
+        slice.wait.enter(now);
+        self.ready[0].push_back(ReadyTask { task, slice });
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    fn background(&self) -> Option<&TimeSlice> {
+        self.ready
+            .iter()
+            .flatten()
+            .map(|entry| &entry.slice)
+            .find(|slice| slice.role == Some(Role::Background))
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    fn background_snapshot(&self, now: usize) -> Option<Background> {
+        let wait = &self.background()?.wait;
+        let current_wait = wait.current(now);
+        Some(Background {
+            cpu: wait.cpu,
+            ready: wait.total.saturating_add(current_wait),
+            current_wait,
+            boosts: wait.promotions,
+        })
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn launch_starvation(&mut self, owner: usize, expected: usize, now: usize) -> isize {
+        if !self
+            .probe
+            .as_ref()
+            .is_some_and(|p| p.owner == owner && p.expected == 0)
+            || !(2..=512).contains(&expected)
+        {
+            return -1;
+        }
+        if !self
+            .background()
+            .is_some_and(|slice| slice.level == LOWEST_LEVEL)
+        {
+            return 0;
+        }
+        let background = self.background_snapshot(now).unwrap();
+        self.probe
+            .as_mut()
+            .unwrap()
+            .launch(now, background, expected);
+        1
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn starvation_progress(&mut self, progress: usize) -> isize {
+        if self.running.as_ref().and_then(|slice| slice.role) != Some(Role::Background) {
+            return -1;
+        }
+        let probe = self.probe.as_mut().unwrap();
+        probe.progress = probe.progress.max(progress);
+        isize::from(probe.report.is_some())
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn can_spawn_foreground(&self) -> bool {
+        self.running.as_ref().and_then(|slice| slice.role) == Some(Role::Foreground)
+            && self
+                .probe
+                .as_ref()
+                .is_some_and(|p| p.foreground.spawned < p.expected)
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn starvation_reap(&mut self, pid: usize, exit_code: i32) {
+        if let Some(probe) = self.probe.as_mut() {
+            probe.reap(pid, exit_code);
+        }
+    }
+
+    #[cfg(feature = "mlfq-starvation-test")]
+    pub(crate) fn take_starvation(&mut self, owner: usize) -> Result<(Report, Foreground), isize> {
+        let probe = self
+            .probe
+            .as_ref()
+            .filter(|probe| probe.owner == owner)
+            .ok_or(-1isize)?;
+        if !probe.complete() {
+            return Err(1);
+        }
+        let probe = self.probe.take().unwrap();
+        Ok((probe.report.unwrap(), probe.foreground))
+    }
+
+    #[cfg(feature = "mlfq-aging")]
+    fn check_aging(&mut self, now: usize) {
+        if self
+            .last_aging_check
+            .is_some_and(|last| now.wrapping_sub(last) < self.units_per_tick)
+        {
+            return;
+        }
+        self.last_aging_check = Some(now);
+        // Append Q2 candidates first, then Q1, in their existing queue order.
+        for level in (1..=LOWEST_LEVEL).rev() {
+            for _ in 0..self.ready[level].len() {
+                let mut entry = self.ready[level].pop_front().unwrap();
+                if entry.slice.wait.current(now) >= self.aging_threshold {
+                    entry.slice.level = 0;
+                    entry.slice.remaining = QUANTA[0] * self.units_per_tick;
+                    entry.slice.wait.promotions = entry.slice.wait.promotions.saturating_add(1);
+                    self.ready[0].push_back(entry);
+                } else {
+                    self.ready[level].push_back(entry);
+                }
+            }
         }
     }
 
@@ -87,6 +252,10 @@ impl<T> Mlfq<T> {
         {
             let slice = self.running.as_mut().expect("sampling without task");
             slice.remaining = slice.remaining.saturating_sub(elapsed);
+            #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+            {
+                slice.wait.cpu = slice.wait.cpu.saturating_add(elapsed);
+            }
         }
         #[cfg(feature = "mlfq-accounting-test")]
         let slice = self.running.as_ref().expect("sampling without task");
@@ -106,10 +275,16 @@ impl<T> Mlfq<T> {
     }
 
     #[cfg(feature = "mlfq-accounting-test")]
-    pub(crate) fn enqueue_experiment_worker(&mut self, task: T, slot: usize) {
+    pub(crate) fn enqueue_experiment_worker(&mut self, task: T, slot: usize, _now: usize) {
         let slice = TimeSlice {
             experiment_slot: Some(slot),
             ..TimeSlice::new(QUANTA[0] * self.units_per_tick)
+        };
+        #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+        let slice = {
+            let mut slice = slice;
+            slice.wait.enter(_now);
+            slice
         };
         self.ready[0].push_back(ReadyTask { task, slice });
     }
@@ -148,7 +323,15 @@ impl<T> Mlfq<T> {
 }
 
 impl<T> SchedulingPolicy<T> for Mlfq<T> {
-    const NAME: &'static str = if cfg!(feature = "mlfq-runtime") {
+    const NAME: &'static str = if cfg!(feature = "mlfq-aging") {
+        if cfg!(feature = "mlfq-starvation-test") {
+            "mlfq-aging-test"
+        } else {
+            "mlfq-aging"
+        }
+    } else if cfg!(feature = "mlfq-starvation-test") {
+        "mlfq-runtime-starvation"
+    } else if cfg!(feature = "mlfq-runtime") {
         if cfg!(feature = "mlfq-accounting-test") {
             "mlfq-runtime-test"
         } else {
@@ -162,7 +345,7 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         "mlfq"
     };
 
-    fn enqueue(&mut self, task: T, reason: ReadyReason) {
+    fn enqueue(&mut self, task: T, reason: ReadyReason, _now: usize) {
         let mut slice = match reason {
             ReadyReason::New => TimeSlice::new(QUANTA[0] * self.units_per_tick),
             ReadyReason::Yielded | ReadyReason::Preempted => {
@@ -173,6 +356,8 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
                 self.running.take().expect("requeue without dispatch")
             }
         };
+        #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+        slice.wait.enter(_now);
         #[cfg(feature = "mlfq-accounting-test")]
         if matches!(reason, ReadyReason::Yielded)
             && let Some(slot) = slice.experiment_slot
@@ -205,19 +390,40 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         self.ready[slice.level].push_back(ReadyTask { task, slice });
     }
 
-    fn dequeue(&mut self) -> Option<T> {
+    fn dequeue(&mut self, _now: usize) -> Option<T> {
         assert!(self.running.is_none(), "dispatch still active");
+        #[cfg(feature = "mlfq-aging")]
+        self.check_aging(_now);
         let ReadyTask { task, slice } = self.ready.iter_mut().find_map(VecDeque::pop_front)?;
         #[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
         let slice = TimeSlice {
             dispatch_ticks: 0,
             ..slice
         };
+        #[cfg(any(feature = "mlfq-aging", feature = "mlfq-starvation-test"))]
+        let slice = {
+            let mut slice = slice;
+            let _waited = slice.wait.leave(_now);
+            #[cfg(feature = "mlfq-starvation-test")]
+            if let Some(role) = slice.role {
+                self.probe.as_mut().unwrap().dispatch(
+                    role,
+                    slice.level,
+                    _now,
+                    _waited,
+                    !slice.dispatched,
+                );
+                slice.dispatched = true;
+            }
+            slice
+        };
         self.running = Some(slice);
         Some(task)
     }
 
-    fn on_timer_tick(&mut self) -> bool {
+    fn on_timer_tick(&mut self, _now: usize) -> bool {
+        #[cfg(feature = "mlfq-aging")]
+        self.check_aging(_now);
         let slice = self.running.as_mut().expect("timer tick without dispatch");
         #[cfg(not(feature = "mlfq-runtime"))]
         {
@@ -239,7 +445,22 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
     fn on_exit(&mut self) {
         let _slice = self.running.take().expect("exit without dispatch");
         #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
-        self.sampled_at.take().expect("exit without timestamp");
+        let _now = self.sampled_at.take().expect("exit without timestamp");
+        #[cfg(feature = "mlfq-starvation-test")]
+        if _slice.role == Some(Role::Foreground) {
+            let probe = self.probe.as_mut().unwrap();
+            probe.foreground.exited += 1;
+            if probe.foreground.exited == probe.expected {
+                if let Some(background) = self.background_snapshot(_now) {
+                    self.probe.as_mut().unwrap().finish(_now, background);
+                }
+            } else if !self.ready[0]
+                .iter()
+                .any(|entry| entry.slice.role == Some(Role::Foreground))
+            {
+                probe.foreground.gaps += 1;
+            }
+        }
         #[cfg(feature = "mlfq-accounting-test")]
         if let Some(slot) = _slice.experiment_slot {
             self.experiment_mut(slot).finished = true;

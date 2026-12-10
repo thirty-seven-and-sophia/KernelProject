@@ -1,8 +1,8 @@
 # KernelProject
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前为 **v0.4.0 候选版**，基于 KernelProject v0.3.0（`c5cdf6d`）和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
+山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.5.0**，基于提供的 KernelProject v0.4.0 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
 
-内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。本版本提供 RR、整 tick MLFQ 和累计用时 MLFQ，默认选择 RR。
+内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
 
 ## 工程结构
 
@@ -25,13 +25,21 @@
 make -C os run SCHED=rr
 make -C os run SCHED=mlfq
 make -C os run SCHED=mlfq-runtime
+make -C os run SCHED=mlfq-aging AGING_MS=200
 ```
 
-三条命令各自启动 QEMU。内核会打印当前策略。看到 Shell 的 `>>` 后输入 `baseline_tests`，预期输出 `[baseline] ALL PASSED`，退出码为 0，随后返回 Shell。按 Ctrl+A，再按 X 退出 QEMU。
+各命令分别启动 QEMU 并打印当前策略。看到 Shell 的 `>>` 后输入 `baseline_tests`，预期输出 `[baseline] ALL PASSED`，退出码为 0，随后返回 Shell。按 Ctrl+A，再按 X 退出 QEMU。
 
 `SCHED=rr` 使用 Cargo 默认策略。`SCHED=mlfq` 使用 v0.3.0 的整 tick 配额。`SCHED=mlfq-runtime` 用 RISC-V 时间计数器扣减实际派发区间。各模式的内核产物位于各自的 `os/target/<模式>/` 目录。用户程序和文件系统镜像共用路径，请顺序构建和测试。
 
 ## WSL2 完整验收
+
+```bash
+logs=$(mktemp -d)
+bash os/scripts/test-all.sh "$logs"
+```
+
+脚本执行四组宿主单测、四种策略的基础回归、原有 MLFQ 与累计用时专项，以及两个压力模式各三次对照。Aging 设计、结果和独立复现命令见 [Aging 防饥饿实验](docs/aging.md)。以下保留原回归的手动命令。
 
 ```bash
 set -e

@@ -8,6 +8,8 @@ v0.4.0 在相同 MLFQ 队列规则上增加累计用时记账。`processor.rs` �
 
 ## 职责和所有权
 
+v0.5.0 由任务管理层向入队、出队和时钟路径传递时间戳。Aging 和实验构建统计就绪队列驻留时间，Aging 构建额外检查 Q1 和 Q2 并按规则提升。架构和实验详见 [Aging 防饥饿实验](aging.md)。
+
 | 位置 | 职责 |
 | --- | --- |
 | `scheduler/mod.rs` | `SchedulingPolicy<T>` 定义 `enqueue(task, reason)`、`dequeue()`、`on_timer_tick()` 和 `on_exit()`。 `ReadyReason` 表达新建、让权和抢占 |

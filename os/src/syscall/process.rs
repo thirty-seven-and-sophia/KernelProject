@@ -109,6 +109,74 @@ pub fn sys_exec(path: *const u8) -> isize {
     }
 }
 
+#[cfg(feature = "mlfq-starvation-test")]
+pub(super) fn sys_starvation(op: usize, value: usize) -> isize {
+    use crate::scheduler::starvation::Role;
+    if op == 5 {
+        return 1;
+    }
+    let owner = current_task().unwrap().getpid();
+    if op == 4 {
+        return match crate::task::take_starvation(owner) {
+            Ok((background, front)) => {
+                println!(
+                    "[starvation] hz={} duration={} bg_cpu={} bg_ready={} bg_max_wait={} bg_boosts={} bg_progress={} bg_dispatches={}",
+                    crate::device_tree::clock_freq(),
+                    background.duration,
+                    background.cpu,
+                    background.ready,
+                    background.max_wait,
+                    background.boosts,
+                    background.progress,
+                    background.dispatches
+                );
+                println!(
+                    "[starvation] spawned={} exited={} reaped={} failed={} first_q0={} lower_dispatches={} gaps={} response_total={} response_max={}",
+                    front.spawned,
+                    front.exited,
+                    front.reaped,
+                    front.failed,
+                    front.first_q0,
+                    front.lower_dispatches,
+                    front.gaps,
+                    front.response_total,
+                    front.response_max
+                );
+                if front.failed == 0
+                    && front.first_q0 == front.spawned
+                    && front.lower_dispatches == 0
+                    && front.gaps == 0
+                {
+                    0
+                } else {
+                    -1
+                }
+            }
+            Err(code) => code,
+        };
+    }
+    if op == 3 && !(1..512).contains(&value) {
+        return -1;
+    }
+    let status = crate::task::starvation_command(op, owner, value);
+    if op == 2 && status == 0 {
+        return -2;
+    }
+    if status != 1 || op == 1 {
+        return if matches!(op, 0 | 3) { -1 } else { status };
+    }
+    let child_result = if op == 3 { value } else { 0 };
+    let child = fork_child(child_result);
+    let pid = child.getpid();
+    let role = if op == 0 {
+        Role::Background
+    } else {
+        Role::Foreground
+    };
+    crate::task::enqueue_starvation(child, role);
+    if op == 3 { 0 } else { pid as isize }
+}
+
 /// If there is not a child process whose pid is same as given, return -1.
 /// Else if there is a child process but it is still running, return -2.
 pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
@@ -141,6 +209,8 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
         let found_pid = child.getpid();
         // ++++ temporarily access child PCB exclusively
         let exit_code = child.inner_exclusive_access().exit_code;
+        #[cfg(feature = "mlfq-starvation-test")]
+        crate::task::starvation_reap(found_pid, exit_code);
         // ++++ release child PCB
         let bytes = exit_code.to_le_bytes();
         let mut offset = 0;

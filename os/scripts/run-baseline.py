@@ -15,6 +15,7 @@ PROGRAMS = {
     "baseline_tests": b"[baseline] ALL PASSED",
     "mlfq_tests": b"[mlfq] ALL PASSED",
     "accounting_tests": b"[accounting] ALL PASSED",
+    "starvation_tests": b"[starvation] ALL PASSED",
 }
 
 
@@ -23,7 +24,7 @@ def run(os_dir, log_path, scheduler, program):
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     with log_path.open("wb") as log, subprocess.Popen(
         ["make", "--no-print-directory", "boot", f"SCHED={scheduler}",
-         f"ICOUNT={int(program == 'accounting_tests')}"],
+         f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests'))}"],
         cwd=os_dir,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -78,7 +79,8 @@ if __name__ == "__main__":
     parser.add_argument("--os-dir", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument(
         "--sched",
-        choices=("rr", "mlfq", "mlfq-test", "mlfq-accounting-test", "mlfq-runtime", "mlfq-runtime-test"),
+        choices=("rr", "mlfq", "mlfq-test", "mlfq-accounting-test", "mlfq-runtime",
+                 "mlfq-runtime-test", "mlfq-aging", "mlfq-aging-test", "mlfq-runtime-starvation"),
         default="rr",
     )
     parser.add_argument("--program", choices=PROGRAMS, default="baseline_tests")

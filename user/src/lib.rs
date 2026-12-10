@@ -16,6 +16,8 @@ use syscall::*;
 pub use syscall::scheduler_test_snapshot;
 #[doc(hidden)]
 pub use syscall::{finish_accounting_experiment, start_accounting_experiment};
+#[doc(hidden)]
+pub use syscall::{starvation_probe, sys_waitpid as try_waitpid};
 
 unsafe extern "Rust" {
     fn main() -> i32;

@@ -38,6 +38,10 @@ pub use manager::{add_task, fetch_task};
 pub(crate) use manager::{
     begin_accounting_experiment, enqueue_accounting_worker, take_accounting_experiment,
 };
+#[cfg(feature = "mlfq-starvation-test")]
+pub(crate) use manager::{
+    enqueue_starvation, starvation_command, starvation_reap, take_starvation,
+};
 use switch::__switch;
 pub(crate) use task::TaskControlBlock;
 use task::TaskStatus;

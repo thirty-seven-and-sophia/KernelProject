@@ -8,18 +8,18 @@ mod scheduler;
 use scheduler::{Mlfq, ReadyReason, SchedulingPolicy};
 
 fn dispatch(queue: &mut Mlfq<u8>, expected: u8, now: usize) {
-    assert_eq!(queue.dequeue(), Some(expected));
+    assert_eq!(queue.dequeue(now), Some(expected));
     queue.start_running(now);
 }
 
 fn requeue(queue: &mut Mlfq<u8>, task: u8, now: usize, reason: ReadyReason) {
     queue.account_running(now);
-    queue.enqueue(task, reason);
+    queue.enqueue(task, reason, now);
 }
 
 fn tick(queue: &mut Mlfq<u8>, now: usize) -> bool {
     queue.account_running(now);
-    queue.on_timer_tick()
+    queue.on_timer_tick(now)
 }
 
 fn exit(queue: &mut Mlfq<u8>, now: usize) {
@@ -31,7 +31,7 @@ fn exit(queue: &mut Mlfq<u8>, now: usize) {
 fn sub_tick_yields_accumulate_and_demote_at_quota() {
     let mut queue = Mlfq::new(100);
     assert_eq!(Mlfq::<u8>::NAME, "mlfq-runtime");
-    queue.enqueue(1, ReadyReason::New);
+    queue.enqueue(1, ReadyReason::New, 0);
     dispatch(&mut queue, 1, 0);
     requeue(&mut queue, 1, 35, ReadyReason::Yielded);
     dispatch(&mut queue, 1, 100);
@@ -39,7 +39,7 @@ fn sub_tick_yields_accumulate_and_demote_at_quota() {
     dispatch(&mut queue, 1, 200);
     requeue(&mut queue, 1, 230, ReadyReason::Yielded);
 
-    queue.enqueue(2, ReadyReason::New);
+    queue.enqueue(2, ReadyReason::New, 0);
     dispatch(&mut queue, 2, 231);
     exit(&mut queue, 232);
     dispatch(&mut queue, 1, 240);
@@ -50,9 +50,9 @@ fn sub_tick_yields_accumulate_and_demote_at_quota() {
 #[test]
 fn waiting_and_a_different_dispatch_are_excluded() {
     let mut queue = Mlfq::new(100);
-    queue.enqueue(1, ReadyReason::New);
+    queue.enqueue(1, ReadyReason::New, 0);
     dispatch(&mut queue, 1, 10);
-    queue.enqueue(2, ReadyReason::New);
+    queue.enqueue(2, ReadyReason::New, 0);
     requeue(&mut queue, 1, 33, ReadyReason::Yielded);
 
     dispatch(&mut queue, 2, 10_000);
@@ -66,7 +66,7 @@ fn waiting_and_a_different_dispatch_are_excluded() {
 #[test]
 fn tick_and_immediate_yield_do_not_charge_an_interval_twice() {
     let mut queue = Mlfq::new(100);
-    queue.enqueue(1, ReadyReason::New);
+    queue.enqueue(1, ReadyReason::New, 0);
     dispatch(&mut queue, 1, 100);
     assert!(!tick(&mut queue, 140));
     requeue(&mut queue, 1, 140, ReadyReason::Yielded);
@@ -78,13 +78,13 @@ fn tick_and_immediate_yield_do_not_charge_an_interval_twice() {
 #[test]
 fn early_priority_preemption_retains_only_the_unused_budget() {
     let mut queue = Mlfq::new(100);
-    queue.enqueue(1, ReadyReason::New);
+    queue.enqueue(1, ReadyReason::New, 0);
     dispatch(&mut queue, 1, 0);
     assert!(tick(&mut queue, 100));
     requeue(&mut queue, 1, 101, ReadyReason::Preempted);
     dispatch(&mut queue, 1, 200);
     assert!(!tick(&mut queue, 245));
-    queue.enqueue(2, ReadyReason::New);
+    queue.enqueue(2, ReadyReason::New, 0);
     assert!(tick(&mut queue, 260));
     requeue(&mut queue, 1, 261, ReadyReason::Preempted);
 
@@ -102,11 +102,11 @@ fn early_priority_preemption_retains_only_the_unused_budget() {
 #[test]
 fn exit_clears_the_dispatch_before_a_new_task_starts() {
     let mut queue = Mlfq::new(100);
-    queue.enqueue(1, ReadyReason::New);
+    queue.enqueue(1, ReadyReason::New, 0);
     dispatch(&mut queue, 1, 10);
     exit(&mut queue, 215);
-    assert_eq!(queue.dequeue(), None);
-    queue.enqueue(2, ReadyReason::New);
+    assert_eq!(queue.dequeue(0), None);
+    queue.enqueue(2, ReadyReason::New, 0);
     dispatch(&mut queue, 2, 10_000);
     assert!(!tick(&mut queue, 10_099));
     assert!(tick(&mut queue, 10_100));
