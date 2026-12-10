@@ -1,5 +1,7 @@
 # v0.3.0 多级反馈队列调度
 
+本文记录整 tick 基准模式。v0.4.0 的累计用时模式及对照结果见[累计用时实验](accounting.md)。
+
 MLFQ 根据运行历史调整任务所在队列。新任务优先取得执行机会，持续消耗 CPU 的任务逐级降到更长时间片的队列，从而减少频繁轮转。策略源于经典 MLFQ，本项目实现其单核、整 tick 基准版本。[OSTEP《Scheduling: The Multi-Level Feedback Queue》](https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf)
 
 | 队列 | 优先级 | 配额 |

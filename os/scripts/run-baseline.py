@@ -14,6 +14,7 @@ import time
 PROGRAMS = {
     "baseline_tests": b"[baseline] ALL PASSED",
     "mlfq_tests": b"[mlfq] ALL PASSED",
+    "accounting_tests": b"[accounting] ALL PASSED",
 }
 
 
@@ -21,7 +22,8 @@ def run(os_dir, log_path, scheduler, program):
     result = re.compile(rb"Shell: Process \d+ exited with code (-?\d+)\r?\n")
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     with log_path.open("wb") as log, subprocess.Popen(
-        ["make", "--no-print-directory", "boot", f"SCHED={scheduler}"],
+        ["make", "--no-print-directory", "boot", f"SCHED={scheduler}",
+         f"ICOUNT={int(program == 'accounting_tests')}"],
         cwd=os_dir,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -74,7 +76,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", required=True, type=Path)
     parser.add_argument("--os-dir", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--sched", choices=("rr", "mlfq", "mlfq-test"), default="rr")
+    parser.add_argument(
+        "--sched",
+        choices=("rr", "mlfq", "mlfq-test", "mlfq-accounting-test", "mlfq-runtime", "mlfq-runtime-test"),
+        default="rr",
+    )
     parser.add_argument("--program", choices=PROGRAMS, default="baseline_tests")
     args = parser.parse_args()
     try:

@@ -6,8 +6,14 @@ else ifeq ($(SCHED),mlfq)
 SCHED_FLAGS := --no-default-features --features mlfq
 else ifeq ($(SCHED),mlfq-test)
 SCHED_FLAGS := --no-default-features --features mlfq-test
+else ifeq ($(SCHED),mlfq-accounting-test)
+SCHED_FLAGS := --no-default-features --features mlfq-accounting-test
+else ifeq ($(SCHED),mlfq-runtime)
+SCHED_FLAGS := --no-default-features --features mlfq-runtime
+else ifeq ($(SCHED),mlfq-runtime-test)
+SCHED_FLAGS := --no-default-features --features mlfq-runtime,mlfq-accounting-test
 else
-$(error Invalid SCHED "$(SCHED)". Choose rr, mlfq, or mlfq-test)
+$(error Invalid SCHED "$(SCHED)")
 endif
 KERNEL_TARGET_DIR := target/$(SCHED)
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
@@ -18,6 +24,9 @@ QEMU_ARGS := -machine virt -m 128M -smp 1 -nographic -bios default \
 	-kernel $(KERNEL_ELF) -global virtio-mmio.force-legacy=true \
 	-drive file=$(FS_IMG),if=none,format=raw,id=x0 \
 	-device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+ifeq ($(ICOUNT),1)
+QEMU_ARGS += -icount shift=3,align=off,sleep=off
+endif
 
 .PHONY: build kernel fs-img run boot gdbserver gdbclient clean
 

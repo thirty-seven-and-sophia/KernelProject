@@ -1,8 +1,10 @@
-# v0.3.0 调度器架构
+# 调度器架构
 
 ## 基线与目标
 
 KernelProject v0.1.0（`1d7cc05`）在 `task/manager.rs` 中直接维护 FIFO 队列。v0.2.0（`61a9c7d`）提取调度策略和入队原因。v0.3.0 加入 MLFQ，并让策略在定时器 tick 上决定是否切换。
+
+v0.4.0 在相同 MLFQ 队列规则上增加累计用时记账。`processor.rs` 在选中任务并释放处理器借用后、切换上下文前启动计时。`task/manager.rs` 在 tick、重新入队、退出时提交计数器读数。策略对上一次读数之后的区间扣费。退出或重新入队后清除活动时间戳，下次派发重新采样。部署的 RR 和基础 MLFQ 按照原有的时钟中断路径决策。[累计用时实验](accounting.md)
 
 ## 职责和所有权
 
@@ -31,6 +33,6 @@ KernelProject v0.1.0（`1d7cc05`）在 `task/manager.rs` 中直接维护 FIFO �
 
 ## 验证
 
-`baseline_tests` 继续覆盖 fork 隔离、exec、waitpid、PID 复用、跨页文件读写、系统调用入参检查、用户态异常以及无主动让权时的时钟抢占。两种策略共用这套测试。编译、启动和验收命令见 [README](../README.md#wsl2-完整验收)，MLFQ 验证方法见 [MLFQ 设计与验证](mlfq.md)。
+`baseline_tests` 继续覆盖 fork 隔离、exec、waitpid、PID 复用、跨页文件读写、系统调用入参检查、用户态异常以及无主动让权时的时钟抢占。三种策略共用这套测试。编译、启动和验收命令见 [README](../README.md#wsl2-完整验收)，基础 MLFQ 验证方法见 [MLFQ 设计与验证](mlfq.md)。
 
 本文由果酱蘸生姜队项目按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 发布。

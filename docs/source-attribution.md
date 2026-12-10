@@ -23,6 +23,10 @@ KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/r
 
 本阶段新增的 README 与调度设计文字采用 CC BY-SA 4.0。
 
+## v0.4.0 增量
+
+基于团队 v0.3.0（`c5cdf6d`）快照，增加基于现有 RISC-V 时间计数器的累计扣费、注入时间的单元测试和 QEMU 两任务对照实验。队列优先级和配额延续既有 MLFQ 实现，累计 CPU 用时属于常见调度记账技术。本阶段源码遵循仓库 GPL-3.0，新增实验说明采用 CC BY-SA 4.0。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

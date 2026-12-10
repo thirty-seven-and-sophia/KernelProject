@@ -1,6 +1,6 @@
 [package]
 name = "os"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["Yifan Wu <shinbokuow@163.com>"]
 edition = "2024"
 
@@ -8,6 +8,8 @@ edition = "2024"
 default = []
 mlfq = []
 mlfq-test = ["mlfq"]
+mlfq-accounting-test = ["mlfq"]
+mlfq-runtime = ["mlfq"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

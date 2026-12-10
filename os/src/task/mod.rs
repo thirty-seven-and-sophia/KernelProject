@@ -31,11 +31,16 @@ pub use context::TaskContext;
 use lazy_static::*;
 pub(crate) use manager::SCHEDULER_NAME;
 use manager::enqueue_task;
-#[cfg(feature = "mlfq-test")]
+#[cfg(all(feature = "mlfq-test", not(feature = "mlfq-runtime")))]
 pub(crate) use manager::scheduler_test_snapshot;
 pub use manager::{add_task, fetch_task};
+#[cfg(feature = "mlfq-accounting-test")]
+pub(crate) use manager::{
+    begin_accounting_experiment, enqueue_accounting_worker, take_accounting_experiment,
+};
 use switch::__switch;
-use task::{TaskControlBlock, TaskStatus};
+pub(crate) use task::TaskControlBlock;
+use task::TaskStatus;
 
 pub use pid::{KernelStack, PidAllocator, PidHandle, pid_alloc};
 pub use processor::{

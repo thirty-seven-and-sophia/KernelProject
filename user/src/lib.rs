@@ -14,6 +14,8 @@ use syscall::*;
 
 #[doc(hidden)]
 pub use syscall::scheduler_test_snapshot;
+#[doc(hidden)]
+pub use syscall::{finish_accounting_experiment, start_accounting_experiment};
 
 unsafe extern "Rust" {
     fn main() -> i32;

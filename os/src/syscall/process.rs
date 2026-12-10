@@ -1,7 +1,7 @@
 use crate::fs::{OpenFlags, open_file};
 use crate::mm::user_access;
 use crate::task::{
-    add_task, current_task, current_user_token, exit_current_and_run_next,
+    TaskControlBlock, add_task, current_task, current_user_token, exit_current_and_run_next,
     suspend_current_and_run_next,
 };
 use crate::timer::get_time_ms;
@@ -26,17 +26,69 @@ pub fn sys_getpid() -> isize {
 }
 
 pub fn sys_fork() -> isize {
+    let child = fork_child(0);
+    let pid = child.pid.0;
+    add_task(child);
+    pid as isize
+}
+
+fn fork_child(child_result: usize) -> Arc<TaskControlBlock> {
     let current_task = current_task().unwrap();
     let new_task = current_task.fork();
-    let new_pid = new_task.pid.0;
     // modify trap context of new_task, because it returns immediately after switching
     let trap_cx = new_task.inner_exclusive_access().get_trap_cx();
     // we do not have to move to next instruction since we have done it before
-    // for child process, fork returns 0
-    trap_cx.x[10] = 0;
-    // add new task to scheduler
-    add_task(new_task);
-    new_pid as isize
+    trap_cx.x[10] = child_result;
+    new_task
+}
+
+#[cfg(feature = "mlfq-accounting-test")]
+pub(super) fn sys_start_accounting_experiment(reverse: usize) -> isize {
+    let owner = current_task().unwrap().getpid();
+    if reverse > 1 || !crate::task::begin_accounting_experiment(owner) {
+        return -1;
+    }
+    // There is no scheduling point in this syscall. Both workers are ready
+    // at Q0 before either worker can run, even if a tick is already pending.
+    for slot in [reverse, 1 - reverse] {
+        crate::task::enqueue_accounting_worker(fork_child(slot), slot);
+    }
+    2
+}
+
+#[cfg(feature = "mlfq-accounting-test")]
+pub(super) fn sys_finish_accounting_experiment() -> isize {
+    let owner = current_task().unwrap().getpid();
+    let Some(runs) = crate::task::take_accounting_experiment(owner) else {
+        return -1;
+    };
+    println!(
+        "[accounting] timer_hz={} quantum_units={}",
+        crate::device_tree::clock_freq(),
+        crate::timer::tick_units()
+    );
+    for (role, run) in ["continuous", "yielding"].into_iter().zip(runs) {
+        println!(
+            "[accounting] {} total_cpu={} total_yields={}",
+            role, run.cpu, run.yields
+        );
+        for (level, demotion) in run.demotions.into_iter().enumerate() {
+            if let Some(demotion) = demotion {
+                println!(
+                    "[accounting] {} Q{}->Q{} cpu={} yields={} order={}",
+                    role,
+                    level,
+                    level + 1,
+                    demotion.cpu,
+                    demotion.yields,
+                    demotion.order
+                );
+            } else if level == 0 {
+                println!("[accounting] {} first_demotion=none", role);
+            }
+        }
+    }
+    0
 }
 
 pub fn sys_exec(path: *const u8) -> isize {

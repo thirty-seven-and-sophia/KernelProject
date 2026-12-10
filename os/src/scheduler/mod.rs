@@ -1,10 +1,14 @@
 //! Policy for choosing among runnable tasks.
 
+#[cfg(feature = "mlfq-accounting-test")]
+mod experiment;
 #[cfg(feature = "mlfq")]
 mod mlfq;
 #[cfg(not(feature = "mlfq"))]
 mod round_robin;
 
+#[cfg(feature = "mlfq-accounting-test")]
+pub(crate) use experiment::AccountingRun;
 #[cfg(feature = "mlfq")]
 pub(crate) use mlfq::Mlfq;
 #[cfg(not(feature = "mlfq"))]

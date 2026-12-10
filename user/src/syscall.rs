@@ -12,6 +12,8 @@ const SYSCALL_FORK: usize = 220;
 const SYSCALL_EXEC: usize = 221;
 const SYSCALL_WAITPID: usize = 260;
 const SYSCALL_SCHEDULER_TEST_SNAPSHOT: usize = 1000;
+const SYSCALL_ACCOUNTING_START: usize = 1001;
+const SYSCALL_ACCOUNTING_FINISH: usize = 1002;
 
 fn syscall(id: usize, args: [usize; 3]) -> isize {
     let mut ret: isize;
@@ -77,4 +79,12 @@ pub fn sys_waitpid(pid: isize, exit_code: *mut i32) -> isize {
 
 pub fn scheduler_test_snapshot() -> isize {
     syscall(SYSCALL_SCHEDULER_TEST_SNAPSHOT, [0; 3])
+}
+
+pub fn start_accounting_experiment(reverse: bool) -> isize {
+    syscall(SYSCALL_ACCOUNTING_START, [usize::from(reverse), 0, 0])
+}
+
+pub fn finish_accounting_experiment() -> isize {
+    syscall(SYSCALL_ACCOUNTING_FINISH, [0; 3])
 }

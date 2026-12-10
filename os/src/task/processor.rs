@@ -55,6 +55,8 @@ pub fn run_tasks() {
             processor.current = Some(task);
             // release processor manually
             drop(processor);
+            #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+            super::manager::start_running();
             unsafe {
                 __switch(idle_task_cx_ptr, next_task_cx_ptr);
             }
