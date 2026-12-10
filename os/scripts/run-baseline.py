@@ -18,15 +18,19 @@ PROGRAMS = {
     "starvation_tests": b"[starvation] ALL PASSED",
     "trace_tests": b"[trace-tests] ALL PASSED",
     "trace_priority_tests": b"[trace-priority] ALL PASSED",
+    "benchmark_tests": b"[benchmark] ALL PASSED",
 }
 
 
-def run(os_dir, log_path, scheduler, program, trace=False):
+def run(os_dir, log_path, scheduler, program, trace=False, *, config=None, command=None, timeout=60):
     result = re.compile(rb"Shell: Process \d+ exited with code (-?\d+)\r?\n")
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
+    command = command or [
+        "make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
+        f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests'))}",
+    ]
     with log_path.open("wb") as log, subprocess.Popen(
-        ["make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
-         f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests'))}"],
+        command,
         cwd=os_dir,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -34,7 +38,7 @@ def run(os_dir, log_path, scheduler, program, trace=False):
         start_new_session=True,
     ) as guest, selectors.DefaultSelector() as events:
         events.register(guest.stdout, selectors.EVENT_READ)
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + timeout
         output = bytearray()
         started = False
         try:
@@ -51,6 +55,10 @@ def run(os_dir, log_path, scheduler, program, trace=False):
                     guest.stdin.write(f"{program}\n".encode())
                     guest.stdin.flush()
                     started = True
+                if started and config is not None and b"[benchmark] CONFIG" in output:
+                    guest.stdin.write((config + "\n").encode("ascii"))
+                    guest.stdin.flush()
+                    config = None
                 if started and (exit_status := result.search(output)):
                     if exit_status[1] != b"0" or PROGRAMS[program] not in output:
                         raise RuntimeError(f"{program} failed")

@@ -30,6 +30,8 @@ const SYSCALL_ACCOUNTING_FINISH: usize = 1002;
 const SYSCALL_STARVATION: usize = 1003;
 #[cfg(feature = "trace")]
 const SYSCALL_TRACE: usize = 1004;
+#[cfg(feature = "benchmark")]
+const SYSCALL_BENCHMARK: usize = 1005;
 
 mod fs;
 mod process;
@@ -39,6 +41,10 @@ use process::*;
 /// handle syscall exception with `syscall_id` and other arguments
 pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
     match syscall_id {
+        #[cfg(feature = "benchmark")]
+        SYSCALL_BENCHMARK => {
+            crate::benchmark::control(&crate::task::current_task().unwrap(), args[0], args[1])
+        }
         SYSCALL_OPEN => sys_open(args[0] as *const u8, args[1] as u32),
         SYSCALL_CLOSE => sys_close(args[0]),
         SYSCALL_READ => sys_read(args[0], args[1] as *const u8, args[2]),

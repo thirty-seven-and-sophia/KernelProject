@@ -54,6 +54,8 @@ pub fn run_tasks() {
             task_inner.task_status = TaskStatus::Running;
             drop(task_inner);
             // release coming task TCB manually
+            #[cfg(feature = "benchmark")]
+            crate::benchmark::dispatch(task.bench_worker);
             #[cfg(feature = "trace")]
             let identity = task.trace.identity(task.getpid());
             processor.current = Some(task);

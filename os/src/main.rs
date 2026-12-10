@@ -43,6 +43,8 @@ mod board;
 
 #[macro_use]
 mod console;
+#[cfg(feature = "benchmark")]
+mod benchmark;
 mod config;
 mod device_tree;
 mod drivers;

@@ -13,6 +13,8 @@ use core::ptr::addr_of_mut;
 use syscall::*;
 
 #[doc(hidden)]
+pub use syscall::benchmark_control;
+#[doc(hidden)]
 pub use syscall::scheduler_test_snapshot;
 #[doc(hidden)]
 pub use syscall::trace_control;

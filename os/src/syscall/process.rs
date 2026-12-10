@@ -207,6 +207,8 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
         // confirm that child will be deallocated after being removed from children list
         assert_eq!(Arc::strong_count(&child), 1);
         let found_pid = child.getpid();
+        #[cfg(feature = "benchmark")]
+        crate::benchmark::reap(child.bench_worker);
         // ++++ temporarily access child PCB exclusively
         let exit_code = child.inner_exclusive_access().exit_code;
         #[cfg(feature = "mlfq-starvation-test")]

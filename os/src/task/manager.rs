@@ -52,6 +52,12 @@ pub fn add_task(task: Arc<TaskControlBlock>) {
 }
 
 pub(super) fn enqueue_task(task: Arc<TaskControlBlock>, reason: ReadyReason, _polling: bool) {
+    #[cfg(feature = "benchmark")]
+    match reason {
+        ReadyReason::Preempted => crate::benchmark::preempt(task.bench_worker),
+        ReadyReason::Yielded if !_polling => crate::benchmark::yielded(task.bench_worker),
+        _ => {}
+    }
     let mut scheduler = SCHEDULER.exclusive_access();
     #[cfg(feature = "trace")]
     let identity = task.trace.identity(task.getpid());

@@ -26,7 +26,11 @@ ifeq ($(TRACE),1)
 SCHED_FLAGS += --features trace
 TRACE_SUFFIX := -trace
 endif
-KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)
+ifeq ($(BENCH),1)
+SCHED_FLAGS += --features benchmark
+BENCH_SUFFIX := -bench
+endif
+KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)$(BENCH_SUFFIX)
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img
@@ -37,6 +41,9 @@ QEMU_ARGS := -machine virt -m 128M -smp 1 -nographic -bios default \
 	-device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 ifeq ($(ICOUNT),1)
 QEMU_ARGS += -icount shift=3,align=off,sleep=off
+endif
+ifeq ($(SNAPSHOT),1)
+QEMU_ARGS += -snapshot
 endif
 
 .PHONY: build kernel fs-img run boot gdbserver gdbclient clean
@@ -53,7 +60,7 @@ fs-img:
 		--init $(INIT) --output $(abspath $(FS_IMG))
 
 run: build
-	$(MAKE) boot SCHED=$(SCHED) TRACE=$(TRACE)
+	$(MAKE) boot SCHED=$(SCHED) TRACE=$(TRACE) BENCH=$(BENCH)
 
 boot:
 	$(QEMU) $(QEMU_ARGS)

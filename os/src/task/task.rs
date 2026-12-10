@@ -14,6 +14,8 @@ use core::cell::RefMut;
 pub struct TaskControlBlock {
     // immutable
     pub pid: PidHandle,
+    #[cfg(feature = "benchmark")]
+    pub(crate) bench_worker: usize,
     #[cfg(feature = "trace")]
     pub(crate) trace: crate::trace::TaskTrace,
     pub kernel_stack: KernelStack,
@@ -74,6 +76,8 @@ impl TaskControlBlock {
         let kernel_stack_top = kernel_stack.get_top();
         let task_control_block = Self {
             pid: pid_handle,
+            #[cfg(feature = "benchmark")]
+            bench_worker: 0,
             #[cfg(feature = "trace")]
             trace: crate::trace::TaskTrace::new(None),
             kernel_stack,
@@ -163,6 +167,8 @@ impl TaskControlBlock {
         }
         let task_control_block = Arc::new(TaskControlBlock {
             pid: pid_handle,
+            #[cfg(feature = "benchmark")]
+            bench_worker: crate::benchmark::child(self.getpid()),
             #[cfg(feature = "trace")]
             trace: crate::trace::TaskTrace::new(Some(&self.trace)),
             kernel_stack,
