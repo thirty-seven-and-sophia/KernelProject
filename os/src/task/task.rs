@@ -14,6 +14,8 @@ use core::cell::RefMut;
 pub struct TaskControlBlock {
     // immutable
     pub pid: PidHandle,
+    #[cfg(feature = "trace")]
+    pub(crate) trace: crate::trace::TaskTrace,
     pub kernel_stack: KernelStack,
     // mutable
     inner: UPSafeCell<TaskControlBlockInner>,
@@ -72,6 +74,8 @@ impl TaskControlBlock {
         let kernel_stack_top = kernel_stack.get_top();
         let task_control_block = Self {
             pid: pid_handle,
+            #[cfg(feature = "trace")]
+            trace: crate::trace::TaskTrace::new(None),
             kernel_stack,
             inner: unsafe {
                 UPSafeCell::new(TaskControlBlockInner {
@@ -103,6 +107,11 @@ impl TaskControlBlock {
             kernel_stack_top,
             linker_symbol_addr!(trap_handler),
         );
+        #[cfg(feature = "trace")]
+        task_control_block
+            .trace
+            .identity(task_control_block.getpid())
+            .lifecycle(crate::trace::Kind::Create, 0);
         task_control_block
     }
     pub fn exec(&self, elf_data: &[u8]) {
@@ -154,6 +163,8 @@ impl TaskControlBlock {
         }
         let task_control_block = Arc::new(TaskControlBlock {
             pid: pid_handle,
+            #[cfg(feature = "trace")]
+            trace: crate::trace::TaskTrace::new(Some(&self.trace)),
             kernel_stack,
             inner: unsafe {
                 UPSafeCell::new(TaskControlBlockInner {
@@ -176,6 +187,11 @@ impl TaskControlBlock {
         let trap_cx = task_control_block.inner_exclusive_access().get_trap_cx();
         trap_cx.kernel_sp = kernel_stack_top;
         // return
+        #[cfg(feature = "trace")]
+        task_control_block
+            .trace
+            .identity(task_control_block.getpid())
+            .lifecycle(crate::trace::Kind::Create, self.trace.id as i64);
         task_control_block
         // **** release child PCB
         // ---- release parent PCB

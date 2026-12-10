@@ -22,7 +22,11 @@ SCHED_FLAGS := --no-default-features --features mlfq-aging,mlfq-starvation-test
 else
 $(error Invalid SCHED "$(SCHED)")
 endif
-KERNEL_TARGET_DIR := target/$(SCHED)
+ifeq ($(TRACE),1)
+SCHED_FLAGS += --features trace
+TRACE_SUFFIX := -trace
+endif
+KERNEL_TARGET_DIR := target/$(SCHED)$(TRACE_SUFFIX)
 KERNEL_ELF := $(KERNEL_TARGET_DIR)/$(TARGET)/release/os
 INIT ?= initproc
 FS_IMG := ../user/target/$(TARGET)/release/$(INIT).img
@@ -49,7 +53,7 @@ fs-img:
 		--init $(INIT) --output $(abspath $(FS_IMG))
 
 run: build
-	$(MAKE) boot SCHED=$(SCHED)
+	$(MAKE) boot SCHED=$(SCHED) TRACE=$(TRACE)
 
 boot:
 	$(QEMU) $(QEMU_ARGS)

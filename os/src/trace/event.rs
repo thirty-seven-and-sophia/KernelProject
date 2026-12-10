@@ -1,0 +1,82 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Create,
+    Ready,
+    Dispatch,
+    Preempt,
+    Yield,
+    #[cfg(feature = "mlfq")]
+    Demote,
+    #[cfg(feature = "mlfq-aging")]
+    Promote,
+    Exit,
+    Reap,
+}
+
+impl Kind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Create => "CREATE",
+            Self::Ready => "READY",
+            Self::Dispatch => "DISPATCH",
+            Self::Preempt => "PREEMPT",
+            Self::Yield => "YIELD",
+            #[cfg(feature = "mlfq")]
+            Self::Demote => "DEMOTE",
+            #[cfg(feature = "mlfq-aging")]
+            Self::Promote => "PROMOTE",
+            Self::Exit => "EXIT",
+            Self::Reap => "REAP",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+#[repr(i64)]
+pub(crate) enum Cause {
+    #[cfg(not(feature = "mlfq"))]
+    RoundRobinTick = 1,
+    #[cfg(feature = "mlfq")]
+    BudgetExhausted = 2,
+    #[cfg(feature = "mlfq")]
+    HigherPriority = 3,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum QueueEvent {
+    Ready(usize),
+    #[cfg(feature = "mlfq")]
+    Demote {
+        from: usize,
+        to: usize,
+    },
+    #[cfg(feature = "mlfq-aging")]
+    Promote {
+        from: usize,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Event {
+    pub(super) seq: usize,
+    pub(super) time: usize,
+    pub(super) pid: usize,
+    pub(super) task: usize,
+    pub(super) kind: Kind,
+    pub(super) level: usize,
+    pub(super) arg0: i64,
+    pub(super) arg1: usize,
+}
+
+impl Event {
+    pub(super) const EMPTY: Self = Self {
+        seq: 0,
+        time: 0,
+        pid: 0,
+        task: 0,
+        kind: Kind::Create,
+        level: 0,
+        arg0: 0,
+        arg1: 0,
+    };
+}

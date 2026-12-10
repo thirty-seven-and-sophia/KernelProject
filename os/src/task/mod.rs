@@ -53,17 +53,21 @@ pub use processor::{
 };
 /// Yield the running task and let the scheduler select the next ready task.
 pub fn suspend_current_and_run_next() {
-    return_current_to_ready_queue(ReadyReason::Yielded);
+    return_current_to_ready_queue(ReadyReason::Yielded, false);
+}
+
+pub(crate) fn poll_current_and_run_next() {
+    return_current_to_ready_queue(ReadyReason::Yielded, true);
 }
 
 /// Charge a tick and requeue the current task if the policy requests it.
 pub(crate) fn on_timer_tick() {
     if manager::on_timer_tick() {
-        return_current_to_ready_queue(ReadyReason::Preempted);
+        return_current_to_ready_queue(ReadyReason::Preempted, false);
     }
 }
 
-fn return_current_to_ready_queue(reason: ReadyReason) {
+fn return_current_to_ready_queue(reason: ReadyReason, polling: bool) {
     // There must be an application running.
     let task = take_current_task().unwrap();
 
@@ -76,7 +80,7 @@ fn return_current_to_ready_queue(reason: ReadyReason) {
     // ---- release current PCB
 
     // push back to ready queue.
-    enqueue_task(task, reason);
+    enqueue_task(task, reason, polling);
     // jump to scheduling cycle
     schedule(task_cx_ptr);
 }
@@ -105,7 +109,12 @@ pub fn exit_current_and_run_next(exit_code: i32) {
         }
     }
 
-    manager::on_exit();
+    manager::on_exit(
+        #[cfg(feature = "trace")]
+        &task,
+        #[cfg(feature = "trace")]
+        exit_code,
+    );
 
     // **** access current TCB exclusively
     let mut inner = task.inner_exclusive_access();

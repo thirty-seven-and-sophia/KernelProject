@@ -1,0 +1,182 @@
+//! Fixed-buffer capture of new descendants of a single experiment owner.
+
+mod buffer;
+mod event;
+
+use self::buffer::Buffer;
+use self::event::Event;
+pub(crate) use self::event::{Cause, Kind, QueueEvent};
+use crate::sync::UPSafeCell;
+use crate::timer::get_time;
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+static NEXT_TASK: AtomicUsize = AtomicUsize::new(1);
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+// Only the single hart accesses the buffer and no capture operation schedules.
+static TRACE: UPSafeCell<Buffer> = unsafe { UPSafeCell::new(Buffer::new()) };
+
+pub(crate) struct TaskTrace {
+    pub(crate) id: usize,
+    session: usize,
+    level: AtomicUsize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Identity {
+    pub(crate) id: usize,
+    pid: usize,
+    session: usize,
+    level: usize,
+}
+
+impl TaskTrace {
+    pub(crate) fn new(parent: Option<&Self>) -> Self {
+        let id = NEXT_TASK
+            .try_update(Relaxed, Relaxed, |id| {
+                id.checked_add(1).filter(|next| *next <= i64::MAX as usize)
+            })
+            .expect("task identity exhausted");
+        let active = ACTIVE.load(Relaxed);
+        let session = if active != 0
+            && parent.is_some_and(|parent| {
+                parent.session == active
+                    || TRACE
+                        .exclusive_access()
+                        .capture
+                        .as_ref()
+                        .is_some_and(|capture| capture.owner == parent.id)
+            }) {
+            active
+        } else {
+            0
+        };
+        Self {
+            id,
+            session,
+            level: AtomicUsize::new(0),
+        }
+    }
+
+    pub(crate) fn identity(&self, pid: usize) -> Identity {
+        Identity {
+            id: self.id,
+            pid,
+            session: self.session,
+            level: self.level.load(Relaxed),
+        }
+    }
+
+    pub(crate) fn queue(&self, pid: usize, now: usize, event: QueueEvent) {
+        if self.session == 0 || self.session != ACTIVE.load(Relaxed) {
+            return;
+        }
+        let (kind, level, arg) = match event {
+            QueueEvent::Ready(level) => (Kind::Ready, level, 0),
+            #[cfg(feature = "mlfq")]
+            QueueEvent::Demote { from, to } => (Kind::Demote, to, from as i64),
+            #[cfg(feature = "mlfq-aging")]
+            QueueEvent::Promote { from } => (Kind::Promote, 0, from as i64),
+        };
+        self.level.store(level, Relaxed);
+        self.identity(pid).record(now, kind, arg, 0);
+    }
+}
+
+impl Identity {
+    pub(crate) fn active(self) -> bool {
+        self.session != 0 && self.session == ACTIVE.load(Relaxed)
+    }
+
+    pub(crate) fn record(self, now: usize, kind: Kind, arg0: i64, arg1: usize) {
+        if self.active() {
+            TRACE.exclusive_access().record(
+                self.session,
+                Event {
+                    seq: 0,
+                    time: now,
+                    pid: self.pid,
+                    task: self.id,
+                    kind,
+                    level: self.level,
+                    arg0,
+                    arg1,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn lifecycle(self, kind: Kind, arg0: i64) {
+        if self.active() {
+            self.record(get_time(), kind, arg0, 0);
+        }
+    }
+}
+
+pub(crate) fn control(owner: usize, op: usize, arg: usize) -> isize {
+    let mut buffer = TRACE.exclusive_access();
+    match (op, arg) {
+        (0, 1..) | (1, 0) => {
+            let Some(session) = buffer.begin(owner, arg, get_time()) else {
+                return -1;
+            };
+            if arg != 0 {
+                ACTIVE.store(session, Relaxed);
+            }
+        }
+        (2, 0) => {
+            let Some(capture) = buffer
+                .capture
+                .as_mut()
+                .filter(|c| c.owner == owner && c.end.is_none())
+            else {
+                return -1;
+            };
+            capture.end = Some(get_time());
+            ACTIVE.store(0, Relaxed);
+            let capture = buffer.capture.as_ref().unwrap();
+            println!(
+                "KTRACE BEGIN v=1 session={} owner={} policy={} hz={} start={} end={} capacity={} first={} stored={} dropped={}",
+                capture.session,
+                capture.owner,
+                crate::task::SCHEDULER_NAME,
+                crate::device_tree::clock_freq(),
+                capture.start,
+                capture.end.unwrap(),
+                capture.capacity,
+                capture.first,
+                capture.stored,
+                capture.dropped
+            );
+            for event in buffer.events(capture) {
+                println!(
+                    "KTRACE E {} {} {} {} {} {} {} {}",
+                    event.seq,
+                    event.time,
+                    event.pid,
+                    event.task,
+                    event.kind.name(),
+                    event.level,
+                    event.arg0,
+                    event.arg1
+                );
+            }
+            println!(
+                "KTRACE END session={} stored={}",
+                capture.session, capture.stored
+            );
+        }
+        (3, 0) => {
+            if !buffer
+                .capture
+                .as_ref()
+                .is_some_and(|c| c.owner == owner && c.end.is_some())
+            {
+                return -1;
+            }
+            buffer.capture = None;
+        }
+        (4, 0) => return 1,
+        _ => return -1,
+    }
+    0
+}

@@ -31,6 +31,12 @@ KernelProject 基于 [rCore-Tutorial-v3 第六章](https://github.com/rcore-os/r
 
 本阶段基于团队 v0.4.0 源码包，沿用 rCore 派生的任务生命周期、时钟中断和上下文切换。按等待时间提升优先级属于经典 Aging 技术。团队增量为就绪队列驻留时间统计、在现有 MLFQ 上接入的提升规则、确定性单测及 QEMU 前后台对照实验。新增源码遵循仓库 GPL-3.0，新增实验说明采用 CC BY-SA 4.0。
 
+## v0.6.0 增量
+
+基于团队 v0.5.0 源码，新增统一生命周期事件、固定容量捕获、单核区间校验和跨策略对照。继续使用仓库 GPL-3.0 许可证。新增实验文档采用 CC BY-SA 4.0。
+
+参考工程为用户提供的 `project3331746-427059-main.zip`，其附带 GPL-3.0 许可证。本次阅读了 `kernel/rcore-ch6/os/src/task/trace.rs` 和 `scripts/test_scheduler.py`，借鉴预分配、冻结后统一导出和宿主汇总的做法。v0.6.0 的事件结构、权限检查、生命周期标识、完整性检查、区间重建和测试代码均在主工程中独立编写。
+
 ## 外部依赖
 
 `virtio-drivers` 由 `os/Cargo.toml` 固定到 `4ee80e5`，锁文件解析为 `4ee80e50babd681869f428ee026167bc12dc6856`，用于 VirtIO 块设备驱动，许可为 MIT。[virtio-drivers 的许可证](https://github.com/rcore-os/virtio-drivers/blob/4ee80e50babd681869f428ee026167bc12dc6856/LICENSE)

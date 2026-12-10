@@ -1,6 +1,6 @@
 # KernelProject
 
-山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.5.0**，基于提供的 KernelProject v0.4.0 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
+山东大学「果酱蘸生姜队」的 RISC-V 64 小型操作系统内核。当前版本为 **v0.6.0**，基于提供的 KernelProject v0.5.0 和 rCore-Tutorial-v3 第六章，使用 Rust 在 QEMU `virt` 单核环境运行。
 
 内核支持用户态 Shell、系统调用、用户地址空间隔离、定时器抢占、fork/exec/wait、PID 回收及 easy-fs 文件系统。调度选项为 RR、整 tick MLFQ、累计用时 MLFQ 和累计用时 MLFQ 加 Aging，默认选择 RR。
 
@@ -15,6 +15,7 @@
 | `user/` | 用户库、initproc、Shell 和用户态测试程序 |
 | `easy-fs/`、`easy-fs-fuse/` | 文件系统库、宿主机镜像生成器 |
 | `os/tests/`、`os/scripts/` | 宿主机策略测试和 QEMU 测试入口 |
+| `os/src/trace/` | 四种策略共用的内存追踪、捕获控制和串口导出 |
 | `docs/` | [调度架构](docs/scheduler.md)、[MLFQ 设计与验证](docs/mlfq.md)、[累计用时实验](docs/accounting.md)、[代码来源及许可](docs/source-attribution.md) |
 
 ## 编译与运行
@@ -37,9 +38,10 @@ make -C os run SCHED=mlfq-aging AGING_MS=200
 ```bash
 logs=$(mktemp -d)
 bash os/scripts/test-all.sh "$logs"
+bash os/scripts/test-trace.sh "$logs/trace"
 ```
 
-脚本执行四组宿主单测、四种策略的基础回归、原有 MLFQ 与累计用时专项，以及两个压力模式各三次对照。Aging 设计、结果和独立复现命令见 [Aging 防饥饿实验](docs/aging.md)。以下保留原回归的手动命令。
+第一个脚本执行原有宿主测试与 QEMU 回归。第二个脚本运行四策略的追踪专项、默认阈值 Aging 提升追踪、主机分析器测试和 RR 开关对照。事件格式、统计口径和单独运行方法见 [调度事件追踪](docs/trace.md)。以下保留原回归的手动命令。
 
 ```bash
 set -e

@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Validate KTRACE v1 and reconstruct CPU and ready intervals for its scope."""
+
+import argparse
+import csv
+from dataclasses import asdict, dataclass, field
+import json
+from pathlib import Path
+
+
+META = ("v", "session", "owner", "policy", "hz", "start", "end",
+        "capacity", "first", "stored", "dropped")
+EVENT_FIELDS = ("seq", "time", "pid", "task", "kind", "level", "arg0", "arg1")
+TASK_FIELDS = (
+    "task", "pid", "parent", "metrics_valid", "create", "first_ready", "first_dispatch",
+    "exit", "reap", "exit_code", "response", "turnaround", "ready_total",
+    "ready_max", "cpu", "dispatches", "context_switch_in", "context_switch_out",
+    "task_changes_in", "preemptions", "rr_tick_preemptions", "budget_preemptions",
+    "priority_preemptions", "yields", "poll_yields", "demotions", "promotions",
+)
+POLICIES = {
+    "rr", "mlfq", "mlfq-test", "mlfq-runtime", "mlfq-accounting-test", "mlfq-runtime-test",
+    "mlfq-aging", "mlfq-aging-test", "mlfq-runtime-starvation",
+}
+
+
+@dataclass
+class Event:
+    seq: int
+    time: int
+    pid: int
+    task: int
+    kind: str
+    level: int
+    arg0: int
+    arg1: int
+
+
+@dataclass
+class Capture:
+    metadata: dict = field(default_factory=dict)
+    events: list = field(default_factory=list)
+    problems: list = field(default_factory=list)
+    trailer: dict = field(default_factory=dict)
+
+
+def fields(parts, expected):
+    pairs = [token.split("=", 1) for token in parts]
+    if any(len(pair) != 2 or not pair[1] for pair in pairs):
+        raise ValueError("invalid key/value syntax")
+    result = dict(pairs)
+    if len(result) != len(pairs) or set(result) != set(expected):
+        raise ValueError("incorrect or duplicate keys")
+    for name in expected:
+        if name != "policy":
+            result[name] = int(result[name])
+    return result
+
+
+def read_captures(text):
+    captures = []
+    open_capture = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.startswith("KTRACE"):
+            continue
+        parts = line.split()
+        tag = parts[1] if len(parts) > 1 else ""
+        if tag == "BEGIN":
+            open_capture = Capture()
+            captures.append(open_capture)
+        if open_capture is None:
+            orphan = Capture()
+            orphan.problems.append(f"line {number}: trace row outside a capture")
+            captures.append(orphan)
+            continue
+        try:
+            if tag == "BEGIN":
+                open_capture.metadata = fields(parts[2:], META)
+            elif tag == "E":
+                args = parts[2:]
+                if len(args) != 8:
+                    raise ValueError("invalid event row length")
+                open_capture.events.append(Event(*map(int, args[:4]), args[4], *map(int, args[5:])))
+            elif tag == "END":
+                open_capture.trailer = fields(parts[2:], ("session", "stored"))
+                open_capture = None
+            else:
+                raise ValueError("unknown trace row")
+        except ValueError as error:
+            open_capture.problems.append(f"line {number}: {error}")
+    return captures
+
+
+@dataclass
+class Task:
+    task: int
+    pid: int
+    parent: int
+    create: int
+    level: int
+    state: str = "created"
+    first_ready: int = None
+    first_dispatch: int = None
+    since: int = None
+    exit: int = None
+    reap: int = None
+    exit_code: int = None
+    ready_total: int = 0
+    ready_max: int = 0
+    cpu: int = 0
+    dispatches: int = 0
+    context_switch_in: int = 0
+    context_switch_out: int = 0
+    task_changes_in: int = 0
+    preemptions: int = 0
+    rr_tick_preemptions: int = 0
+    budget_preemptions: int = 0
+    priority_preemptions: int = 0
+    yields: int = 0
+    poll_yields: int = 0
+    demotions: int = 0
+    promotions: int = 0
+
+    def metrics(self):
+        result = {name: getattr(self, name) for name in TASK_FIELDS if hasattr(self, name)}
+        result.update(
+            metrics_valid=True,
+            response=self.first_dispatch - self.first_ready,
+            turnaround=self.exit - self.create,
+        )
+        return result
+
+
+class Timeline:
+    def __init__(self, metadata):
+        self.meta = metadata
+        self.tasks = {}
+        self.pids = {}
+        self.running = None
+        self.intervals = []
+
+    def close_interval(self, task, time, kind):
+        duration = time - task.since
+        self.intervals.append((task.since, time, task.task, task.pid, kind))
+        return duration
+
+    def step(self, event):
+        time, task_id, kind, level, arg = event.time, event.task, event.kind, event.level, event.arg0
+        if task_id <= 0 or event.pid <= 0 or level not in range(3) or event.arg1 != 0:
+            raise ValueError("invalid task, PID, priority or reserved argument")
+        if self.meta["policy"] == "rr" and level != 0:
+            raise ValueError("RR priority must be zero")
+        if kind == "CREATE":
+            if task_id == self.meta["owner"] or task_id in self.tasks or event.pid in self.pids or level != 0:
+                raise ValueError("duplicate task, premature PID reuse or invalid initial priority")
+            if arg != self.meta["owner"] and (arg not in self.tasks or self.running != arg):
+                raise ValueError("creation outside the owner subtree")
+            self.tasks[task_id] = Task(task_id, event.pid, arg, time, level)
+            self.pids[event.pid] = task_id
+            return
+        task = self.tasks.get(task_id)
+        if task is None or task.pid != event.pid:
+            raise ValueError("missing CREATE or PID changed within a lifecycle")
+        if kind == "DEMOTE":
+            if (self.meta["policy"] == "rr" or task.state != "stopped"
+                    or arg != task.level or level != arg + 1):
+                raise ValueError("illegal demotion")
+            task.demotions += 1
+            task.level = level
+            return
+        if kind == "PROMOTE":
+            if (not self.meta["policy"].startswith("mlfq-aging") or task.state != "ready"
+                    or arg != task.level or arg == 0 or level != 0):
+                raise ValueError("illegal promotion")
+            task.promotions += 1
+            task.level = level
+            return
+        if level != task.level:
+            raise ValueError("priority changed without a policy event")
+        if kind == "READY" and task.state in ("created", "stopped") and arg == 0:
+            if task.first_ready is None:
+                task.first_ready = time
+            task.state, task.since = "ready", time
+        elif kind == "DISPATCH" and task.state == "ready" and arg >= 0:
+            if self.running is not None:
+                raise ValueError(f"single-core CPU overlap with task {self.running}")
+            if task.first_dispatch is None:
+                task.first_dispatch = time
+            wait = self.close_interval(task, time, "READY")
+            task.ready_total += wait
+            task.ready_max = max(task.ready_max, wait)
+            task.dispatches += 1
+            task.context_switch_in += 1
+            task.task_changes_in += int(arg != 0 and arg != task_id)
+            task.state, task.since = "running", time
+            self.running = task_id
+        elif kind in ("PREEMPT", "YIELD", "EXIT") and task.state == "running":
+            if self.running != task_id:
+                raise ValueError("stop does not match CPU owner")
+            if kind == "PREEMPT":
+                if ((self.meta["policy"] == "rr" and arg != 1)
+                        or (self.meta["policy"] != "rr" and arg not in (2, 3))):
+                    raise ValueError("invalid preemption cause")
+                task.preemptions += 1
+                task.rr_tick_preemptions += int(arg == 1)
+                task.budget_preemptions += int(arg == 2)
+                task.priority_preemptions += int(arg == 3)
+            elif kind == "YIELD":
+                if arg not in (0, 1):
+                    raise ValueError("invalid YIELD origin")
+                task.yields += int(arg == 0)
+                task.poll_yields += int(arg == 1)
+            else:
+                task.exit, task.exit_code = time, arg
+            task.cpu += self.close_interval(task, time, "RUN")
+            task.context_switch_out += 1
+            self.running = None
+            task.state, task.since = ("zombie" if kind == "EXIT" else "stopped"), None
+        elif kind == "REAP" and task.state == "zombie" and arg > 0 and arg != task_id:
+            task.reap, task.state = time, "reaped"
+            del self.pids[task.pid]
+        else:
+            raise ValueError(f"illegal {kind} from {task.state}")
+
+
+def assess(capture, expected_first=None):
+    meta = capture.metadata
+    errors = capture.problems.copy()
+    timeline = None
+    if not meta or not capture.trailer:
+        errors.append("missing valid BEGIN or END")
+    if meta:
+        if (meta["v"] != 1 or meta["policy"] not in POLICIES or meta["session"] <= 0
+                or meta["owner"] <= 0 or meta["hz"] <= 0 or meta["first"] <= 0
+                or not 0 <= meta["dropped"] or not 0 <= meta["stored"] <= meta["capacity"] <= 8192
+                or not 0 <= meta["start"] <= meta["end"]):
+            errors.append("invalid capture metadata")
+        if expected_first is not None and meta["first"] != expected_first:
+            errors.append("sequence gap or repeated capture")
+        if capture.trailer and capture.trailer != {"session": meta["session"], "stored": meta["stored"]}:
+            errors.append("END conflicts with BEGIN")
+        if len(capture.events) != meta["stored"]:
+            errors.append("stored event count does not match serial data")
+        if meta["dropped"]:
+            errors.append(f'buffer overflow: {meta["dropped"]} event(s) lost')
+            if meta["capacity"] == 0 or meta["stored"] != meta["capacity"]:
+                errors.append("overflow counters inconsistent")
+        elif meta["capacity"] and not meta["stored"]:
+            errors.append("empty enabled capture")
+        last_time = meta["start"]
+        for index, event in enumerate(capture.events, meta["first"]):
+            if event.seq != index or not last_time <= event.time <= meta["end"]:
+                errors.append(f"event {event.seq}: sequence or timestamp violation")
+                break
+            last_time = event.time
+        if not errors and meta["capacity"]:
+            timeline = Timeline(meta)
+            for event in capture.events:
+                try:
+                    timeline.step(event)
+                except ValueError as error:
+                    errors.append(f"event {event.seq}: {error}")
+                    break
+            if timeline.running is not None or timeline.pids:
+                errors.append("one or more observed task lifecycles are still open")
+    status = "incomplete" if errors else "complete" if meta["capacity"] else "disabled"
+    return status, errors, timeline
+
+
+def write_csv(path, columns, records):
+    with path.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(records)
+
+
+def export(directory, capture, index, expected_first):
+    status, errors, timeline = assess(capture, expected_first)
+    directory.mkdir(parents=True, exist_ok=True)
+    write_csv(directory / "events.csv", EVENT_FIELDS, map(asdict, capture.events))
+    if status == "complete":
+        tasks = [task.metrics() for task in timeline.tasks.values()]
+        text = ["start end task pid interval"]
+        text.extend(" ".join(map(str, interval)) for interval in sorted(timeline.intervals))
+    else:
+        by_task = {event.task: event.pid for event in capture.events}
+        tasks = [{"task": task, "pid": pid, "metrics_valid": False} for task, pid in by_task.items()]
+        text = [f"Timeline unavailable ({status}).", *errors]
+    write_csv(directory / "tasks.csv", TASK_FIELDS, tasks)
+    (directory / "timeline.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
+    summary = {
+        "capture_index": index, "status": status, "problems": errors, "metadata": capture.metadata,
+        "timestamps": "raw time-counter units; divide by hz for seconds",
+        "scope": "new descendants of the capture owner",
+        "observed_tasks": len(tasks),
+        "totals": {
+            key: sum(task[key] for task in tasks)
+            for key in ("cpu", "dispatches", "context_switch_in", "context_switch_out", "task_changes_in")
+        } if status == "complete" else None,
+    }
+    (directory / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"{directory}: {status}")
+    return status
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allow-incomplete", action="store_true")
+    args = parser.parse_args()
+    captures = read_captures(args.log.read_bytes().decode("utf-8", "replace"))
+    if not captures:
+        parser.exit(1, "No KTRACE captures found.\n")
+    expected = None
+    previous_session = 0
+    invalid = False
+    for index, capture in enumerate(captures, 1):
+        meta = capture.metadata
+        if meta and meta["session"] <= previous_session:
+            capture.problems.append("non-increasing session ID")
+        target = args.out if len(captures) == 1 else args.out / f"capture-{index:02}"
+        status = export(target, capture, index, expected)
+        invalid |= status == "incomplete"
+        if meta:
+            expected = meta["first"] + meta["stored"] + meta["dropped"]
+            previous_session = meta["session"]
+    return int(invalid and not args.allow_incomplete)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

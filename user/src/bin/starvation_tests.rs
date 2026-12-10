@@ -5,7 +5,7 @@
 extern crate user_lib;
 
 use core::hint::black_box;
-use user_lib::{exit, get_time, starvation_probe, try_waitpid, yield_};
+use user_lib::{exit, get_time, starvation_probe, trace_control, try_waitpid, yield_};
 
 const FRONT_TASKS: usize = 384;
 const FRONT_STEPS: usize = 32_768;
@@ -69,6 +69,10 @@ fn reap(pid: isize, deadline: isize) {
 
 #[unsafe(no_mangle)]
 pub fn main() -> i32 {
+    let trace = trace_control(4, 0) == 1;
+    if trace {
+        assert_eq!(trace_control(0, 8192), 0);
+    }
     let deadline = get_time() + LIMIT_MS;
     let bg = starvation_probe(0, 0);
     assert!(bg >= 0, "use a starvation experiment build");
@@ -97,6 +101,10 @@ pub fn main() -> i32 {
             }
             _ => panic!("foreground pressure validation failed"),
         }
+    }
+    if trace {
+        assert_eq!(trace_control(2, 0), 0);
+        assert_eq!(trace_control(3, 0), 0);
     }
     println!(
         "[starvation] front_tasks={} front_steps={} bg_steps={}",

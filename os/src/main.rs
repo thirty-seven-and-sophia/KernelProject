@@ -56,6 +56,8 @@ pub mod sync;
 pub mod syscall;
 pub mod task;
 pub mod timer;
+#[cfg(feature = "trace")]
+mod trace;
 pub mod trap;
 
 use core::arch::global_asm;

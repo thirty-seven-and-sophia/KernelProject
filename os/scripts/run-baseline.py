@@ -16,15 +16,17 @@ PROGRAMS = {
     "mlfq_tests": b"[mlfq] ALL PASSED",
     "accounting_tests": b"[accounting] ALL PASSED",
     "starvation_tests": b"[starvation] ALL PASSED",
+    "trace_tests": b"[trace-tests] ALL PASSED",
+    "trace_priority_tests": b"[trace-priority] ALL PASSED",
 }
 
 
-def run(os_dir, log_path, scheduler, program):
+def run(os_dir, log_path, scheduler, program, trace=False):
     result = re.compile(rb"Shell: Process \d+ exited with code (-?\d+)\r?\n")
     scheduler_banner = f"[kernel] scheduler: {scheduler}".encode()
     with log_path.open("wb") as log, subprocess.Popen(
-        ["make", "--no-print-directory", "boot", f"SCHED={scheduler}",
-         f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests'))}"],
+        ["make", "--no-print-directory", "boot", f"SCHED={scheduler}", f"TRACE={int(trace)}",
+         f"ICOUNT={int(program in ('accounting_tests', 'starvation_tests', 'trace_tests'))}"],
         cwd=os_dir,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -84,8 +86,9 @@ if __name__ == "__main__":
         default="rr",
     )
     parser.add_argument("--program", choices=PROGRAMS, default="baseline_tests")
+    parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     try:
-        run(args.os_dir, args.log, args.sched, args.program)
+        run(args.os_dir, args.log, args.sched, args.program, args.trace)
     except (OSError, RuntimeError) as error:
         parser.exit(1, f"{error}. See {args.log}\n")

@@ -11,6 +11,7 @@ const SYSCALL_GETPID: usize = 172;
 const SYSCALL_FORK: usize = 220;
 const SYSCALL_EXEC: usize = 221;
 const SYSCALL_WAITPID: usize = 260;
+const SYSCALL_TRACE: usize = 1004;
 const SYSCALL_SCHEDULER_TEST_SNAPSHOT: usize = 1000;
 const SYSCALL_ACCOUNTING_START: usize = 1001;
 const SYSCALL_ACCOUNTING_FINISH: usize = 1002;
@@ -91,4 +92,8 @@ pub fn finish_accounting_experiment() -> isize {
 
 pub fn starvation_probe(operation: usize, value: usize) -> isize {
     syscall(1003, [operation, value, 0])
+}
+
+pub fn trace_control(operation: usize, argument: usize) -> isize {
+    syscall(SYSCALL_TRACE, [operation, argument, 0])
 }

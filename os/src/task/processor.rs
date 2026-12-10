@@ -42,6 +42,8 @@ lazy_static! {
 ///The main part of process execution and scheduling
 ///Loop `fetch_task` to get the process that needs to run, and switch the process through `__switch`
 pub fn run_tasks() {
+    #[cfg(feature = "trace")]
+    let mut previous = 0;
     loop {
         let mut processor = PROCESSOR.exclusive_access();
         if let Some(task) = fetch_task() {
@@ -52,11 +54,22 @@ pub fn run_tasks() {
             task_inner.task_status = TaskStatus::Running;
             drop(task_inner);
             // release coming task TCB manually
+            #[cfg(feature = "trace")]
+            let identity = task.trace.identity(task.getpid());
             processor.current = Some(task);
             // release processor manually
             drop(processor);
-            #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
-            super::manager::start_running();
+            #[cfg(any(
+                feature = "mlfq-accounting-test",
+                feature = "mlfq-runtime",
+                feature = "trace"
+            ))]
+            super::manager::start_running(
+                #[cfg(feature = "trace")]
+                identity,
+                #[cfg(feature = "trace")]
+                core::mem::replace(&mut previous, identity.id),
+            );
             unsafe {
                 __switch(idle_task_cx_ptr, next_task_cx_ptr);
             }

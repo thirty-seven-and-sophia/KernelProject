@@ -28,6 +28,9 @@ pub(crate) enum ReadyReason {
     Preempted,
 }
 
+#[cfg(feature = "trace")]
+type TraceHook<T> = fn(&T, usize, crate::trace::QueueEvent);
+
 /// Owns ready entries and selects the next entry to dispatch.
 ///
 /// Callers retain responsibility for task state and context switching. Each
@@ -44,4 +47,10 @@ pub(crate) trait SchedulingPolicy<T> {
 
     /// End the current dispatch for an exiting task.
     fn on_exit(&mut self);
+
+    #[cfg(feature = "trace")]
+    fn set_trace_hook(&mut self, hook: TraceHook<T>);
+
+    #[cfg(feature = "trace")]
+    fn preempt_cause(&self) -> crate::trace::Cause;
 }

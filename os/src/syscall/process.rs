@@ -218,6 +218,11 @@ pub fn sys_waitpid(pid: isize, exit_code_ptr: *mut i32) -> isize {
             slice.copy_from_slice(&bytes[offset..offset + slice.len()]);
             offset += slice.len();
         }
+        #[cfg(feature = "trace")]
+        child
+            .trace
+            .identity(found_pid)
+            .lifecycle(crate::trace::Kind::Reap, task.trace.id as i64);
         found_pid as isize
     } else {
         -2

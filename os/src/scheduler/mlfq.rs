@@ -68,6 +68,8 @@ pub(crate) struct Mlfq<T> {
     // Metadata follows the task. The processor owns the running task itself.
     running: Option<TimeSlice>,
     units_per_tick: usize,
+    #[cfg(feature = "trace")]
+    trace_hook: Option<super::TraceHook<T>>,
     #[cfg(feature = "mlfq-aging")]
     aging_threshold: usize,
     #[cfg(feature = "mlfq-aging")]
@@ -94,6 +96,8 @@ impl<T> Mlfq<T> {
             ready: core::array::from_fn(|_| VecDeque::new()),
             running: None,
             units_per_tick,
+            #[cfg(feature = "trace")]
+            trace_hook: None,
             #[cfg(feature = "mlfq-aging")]
             aging_threshold,
             #[cfg(feature = "mlfq-aging")]
@@ -122,6 +126,8 @@ impl<T> Mlfq<T> {
         let mut slice = TimeSlice::new(QUANTA[0] * self.units_per_tick);
         slice.role = Some(role);
         slice.wait.enter(now);
+        #[cfg(feature = "trace")]
+        self.observe(&task, now, crate::trace::QueueEvent::Ready(0));
         self.ready[0].push_back(ReadyTask { task, slice });
     }
 
@@ -224,6 +230,12 @@ impl<T> Mlfq<T> {
             for _ in 0..self.ready[level].len() {
                 let mut entry = self.ready[level].pop_front().unwrap();
                 if entry.slice.wait.current(now) >= self.aging_threshold {
+                    #[cfg(feature = "trace")]
+                    self.observe(
+                        &entry.task,
+                        now,
+                        crate::trace::QueueEvent::Promote { from: level },
+                    );
                     entry.slice.level = 0;
                     entry.slice.remaining = QUANTA[0] * self.units_per_tick;
                     entry.slice.wait.promotions = entry.slice.wait.promotions.saturating_add(1);
@@ -286,6 +298,8 @@ impl<T> Mlfq<T> {
             slice.wait.enter(_now);
             slice
         };
+        #[cfg(feature = "trace")]
+        self.observe(&task, _now, crate::trace::QueueEvent::Ready(0));
         self.ready[0].push_back(ReadyTask { task, slice });
     }
 
@@ -305,6 +319,13 @@ impl<T> Mlfq<T> {
             .as_mut()
             .expect("worker without experiment")
             .runs[slot]
+    }
+
+    #[cfg(feature = "trace")]
+    fn observe(&self, task: &T, now: usize, event: crate::trace::QueueEvent) {
+        if let Some(hook) = self.trace_hook {
+            hook(task, now, event);
+        }
     }
 
     /// Test ABI: level [1:0], remaining ticks [4:2], completed full dispatches
@@ -371,10 +392,23 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
             {
                 slice.priority_preemptions = slice.priority_preemptions.saturating_add(1);
             }
+            #[cfg(feature = "trace")]
+            self.observe(&task, _now, crate::trace::QueueEvent::Ready(slice.level));
             self.ready[slice.level].push_front(ReadyTask { task, slice });
             return;
         }
         if slice.remaining == 0 {
+            #[cfg(feature = "trace")]
+            if slice.level < LOWEST_LEVEL {
+                self.observe(
+                    &task,
+                    _now,
+                    crate::trace::QueueEvent::Demote {
+                        from: slice.level,
+                        to: slice.level + 1,
+                    },
+                );
+            }
             #[cfg(feature = "mlfq-accounting-test")]
             if slice.level < LOWEST_LEVEL
                 && let Some(slot) = slice.experiment_slot
@@ -387,6 +421,8 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
             slice.level = (slice.level + 1).min(LOWEST_LEVEL);
             slice.remaining = QUANTA[slice.level] * self.units_per_tick;
         }
+        #[cfg(feature = "trace")]
+        self.observe(&task, _now, crate::trace::QueueEvent::Ready(slice.level));
         self.ready[slice.level].push_back(ReadyTask { task, slice });
     }
 
@@ -464,6 +500,20 @@ impl<T> SchedulingPolicy<T> for Mlfq<T> {
         #[cfg(feature = "mlfq-accounting-test")]
         if let Some(slot) = _slice.experiment_slot {
             self.experiment_mut(slot).finished = true;
+        }
+    }
+
+    #[cfg(feature = "trace")]
+    fn set_trace_hook(&mut self, hook: super::TraceHook<T>) {
+        self.trace_hook = Some(hook);
+    }
+
+    #[cfg(feature = "trace")]
+    fn preempt_cause(&self) -> crate::trace::Cause {
+        if self.running.as_ref().unwrap().remaining == 0 {
+            crate::trace::Cause::BudgetExhausted
+        } else {
+            crate::trace::Cause::HigherPriority
         }
     }
 }

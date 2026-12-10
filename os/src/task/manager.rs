@@ -34,29 +34,56 @@ lazy_static! {
         };
         #[cfg(not(feature = "mlfq-runtime"))]
         let policy = TaskScheduler::new();
+        #[cfg(feature = "trace")]
+        let policy = {
+            let mut policy = policy;
+            policy.set_trace_hook(|task: &Arc<TaskControlBlock>, now, event| {
+                task.trace.queue(task.getpid(), now, event);
+            });
+            policy
+        };
         unsafe { UPSafeCell::new(policy) }
     };
 }
 
 /// Enqueue a newly created task in the ready queue.
 pub fn add_task(task: Arc<TaskControlBlock>) {
-    enqueue_task(task, ReadyReason::New);
+    enqueue_task(task, ReadyReason::New, false);
 }
 
-pub(super) fn enqueue_task(task: Arc<TaskControlBlock>, reason: ReadyReason) {
+pub(super) fn enqueue_task(task: Arc<TaskControlBlock>, reason: ReadyReason, _polling: bool) {
     let mut scheduler = SCHEDULER.exclusive_access();
-    let now = if cfg!(any(
-        feature = "mlfq-aging",
-        feature = "mlfq-starvation-test"
-    )) || (cfg!(any(
-        feature = "mlfq-accounting-test",
-        feature = "mlfq-runtime"
-    )) && !matches!(reason, ReadyReason::New))
+    #[cfg(feature = "trace")]
+    let identity = task.trace.identity(task.getpid());
+    #[cfg(feature = "trace")]
+    let watching = identity.active();
+    #[cfg(not(feature = "trace"))]
+    let watching = false;
+    let now = if watching
+        || cfg!(any(
+            feature = "mlfq-aging",
+            feature = "mlfq-starvation-test"
+        ))
+        || (cfg!(any(
+            feature = "mlfq-accounting-test",
+            feature = "mlfq-runtime"
+        )) && !matches!(reason, ReadyReason::New))
     {
         crate::timer::get_time()
     } else {
         0
     };
+    #[cfg(feature = "trace")]
+    if watching {
+        use crate::trace::Kind;
+        match reason {
+            ReadyReason::New => {}
+            ReadyReason::Yielded => identity.record(now, Kind::Yield, i64::from(_polling), 0),
+            ReadyReason::Preempted => {
+                identity.record(now, Kind::Preempt, scheduler.preempt_cause() as i64, 0)
+            }
+        }
+    }
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
     if !matches!(reason, ReadyReason::New) {
         scheduler.account_running(now);
@@ -92,18 +119,58 @@ pub(super) fn on_timer_tick() -> bool {
     scheduler.on_timer_tick(now)
 }
 
-pub(super) fn on_exit() {
+pub(super) fn on_exit(
+    #[cfg(feature = "trace")] task: &TaskControlBlock,
+    #[cfg(feature = "trace")] exit_code: i32,
+) {
     let mut scheduler = SCHEDULER.exclusive_access();
+    #[cfg(feature = "trace")]
+    let identity = task.trace.identity(task.getpid());
+    #[cfg(feature = "trace")]
+    let watching = identity.active();
+    #[cfg(not(feature = "trace"))]
+    let watching = false;
+    let _now = if watching
+        || cfg!(any(
+            feature = "mlfq-accounting-test",
+            feature = "mlfq-runtime"
+        )) {
+        crate::timer::get_time()
+    } else {
+        0
+    };
     #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
-    scheduler.account_running(crate::timer::get_time());
+    scheduler.account_running(_now);
+    #[cfg(feature = "trace")]
+    identity.record(_now, crate::trace::Kind::Exit, i64::from(exit_code), 0);
     scheduler.on_exit();
 }
 
-#[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
-pub(super) fn start_running() {
-    SCHEDULER
-        .exclusive_access()
-        .start_running(crate::timer::get_time());
+#[cfg(any(
+    feature = "mlfq-accounting-test",
+    feature = "mlfq-runtime",
+    feature = "trace"
+))]
+pub(super) fn start_running(
+    #[cfg(feature = "trace")] identity: crate::trace::Identity,
+    #[cfg(feature = "trace")] previous: usize,
+) {
+    #[cfg(feature = "trace")]
+    let watching = identity.active();
+    #[cfg(not(feature = "trace"))]
+    let watching = false;
+    if watching
+        || cfg!(any(
+            feature = "mlfq-accounting-test",
+            feature = "mlfq-runtime"
+        ))
+    {
+        let now = crate::timer::get_time();
+        #[cfg(any(feature = "mlfq-accounting-test", feature = "mlfq-runtime"))]
+        SCHEDULER.exclusive_access().start_running(now);
+        #[cfg(feature = "trace")]
+        identity.record(now, crate::trace::Kind::Dispatch, previous as i64, 0);
+    }
 }
 
 #[cfg(feature = "mlfq-accounting-test")]

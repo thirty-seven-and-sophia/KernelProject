@@ -7,12 +7,16 @@ use alloc::collections::VecDeque;
 
 pub(crate) struct RoundRobin<T> {
     ready: VecDeque<T>,
+    #[cfg(feature = "trace")]
+    trace_hook: Option<super::TraceHook<T>>,
 }
 
 impl<T> RoundRobin<T> {
     pub(crate) fn new() -> Self {
         Self {
             ready: VecDeque::new(),
+            #[cfg(feature = "trace")]
+            trace_hook: None,
         }
     }
 }
@@ -21,6 +25,10 @@ impl<T> SchedulingPolicy<T> for RoundRobin<T> {
     const NAME: &'static str = "rr";
 
     fn enqueue(&mut self, task: T, _reason: ReadyReason, _now: usize) {
+        #[cfg(feature = "trace")]
+        if let Some(hook) = self.trace_hook {
+            hook(&task, _now, crate::trace::QueueEvent::Ready(0));
+        }
         self.ready.push_back(task);
     }
 
@@ -33,4 +41,14 @@ impl<T> SchedulingPolicy<T> for RoundRobin<T> {
     }
 
     fn on_exit(&mut self) {}
+
+    #[cfg(feature = "trace")]
+    fn set_trace_hook(&mut self, hook: super::TraceHook<T>) {
+        self.trace_hook = Some(hook);
+    }
+
+    #[cfg(feature = "trace")]
+    fn preempt_cause(&self) -> crate::trace::Cause {
+        crate::trace::Cause::RoundRobinTick
+    }
 }

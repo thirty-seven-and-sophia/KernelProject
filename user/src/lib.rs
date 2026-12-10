@@ -15,6 +15,8 @@ use syscall::*;
 #[doc(hidden)]
 pub use syscall::scheduler_test_snapshot;
 #[doc(hidden)]
+pub use syscall::trace_control;
+#[doc(hidden)]
 pub use syscall::{finish_accounting_experiment, start_accounting_experiment};
 #[doc(hidden)]
 pub use syscall::{starvation_probe, sys_waitpid as try_waitpid};

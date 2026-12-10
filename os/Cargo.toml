@@ -1,11 +1,12 @@
 [package]
 name = "os"
-version = "0.5.0"
+version = "0.6.0"
 authors = ["Yifan Wu <shinbokuow@163.com>"]
 edition = "2024"
 
 [features]
 default = []
+trace = []
 mlfq = []
 mlfq-test = ["mlfq"]
 mlfq-accounting-test = ["mlfq"]
